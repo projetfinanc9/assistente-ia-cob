@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 import requests
@@ -75,6 +75,40 @@ def opcoes(response: Response):
         "ZENVIA_API_TOKEN", "ZENVIA_SEND_KEY", "SUPABASE_SERVICE_ROLE_KEY"
     )))
     return {"habilitado": habilitado, "remetentes": catalogo.remetentes if catalogo else []}
+
+
+@router.get("/historico", dependencies=[Depends(autorizar_previa)])
+def historico(response: Response, pagina: Annotated[int, Query(ge=1)] = 1):
+    from supabase_client import supabase
+
+    response.headers["Cache-Control"] = "no-store"
+    if supabase is None or not os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
+        raise HTTPException(503, "O histórico de envios está indisponível.")
+
+    tamanho = 25
+    inicio = (pagina - 1) * tamanho
+    try:
+        registros = supabase.table(TABELA).select(
+            "lote_id,cliente_id,remetente,modelo,status,mensagem_id,detalhe,criado_em"
+        ).order("criado_em", desc=True).order("lote_id").order("cliente_id").range(
+            inicio, inicio + tamanho
+        ).execute().data
+    except (APIError, requests.RequestException):
+        raise HTTPException(503, "Não foi possível consultar o histórico de envios.") from None
+
+    try:
+        catalogo = ler_catalogo()
+    except HTTPException:
+        catalogo = None
+    nomes = {
+        (remetente.id, modelo.id): modelo.nome
+        for remetente in (catalogo.remetentes if catalogo else [])
+        for modelo in remetente.modelos
+    }
+    for registro in registros[:tamanho]:
+        registro["modelo_nome"] = nomes.get((registro["remetente"], registro["modelo"]))
+
+    return {"historico": registros[:tamanho], "tem_proxima": len(registros) > tamanho}
 
 
 def telefone_sienge(cliente_id: str) -> str | None:
