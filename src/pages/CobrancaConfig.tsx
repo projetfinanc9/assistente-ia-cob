@@ -10,8 +10,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 type Parcela = { titulo: string; parcela: string; vencimento: string; saldo: string };
 type Cliente = { id: string; nome: string; saldo: string; parcelas: Parcela[]; versao: string };
-type Modelo = { id: string; nome: string };
-type Opcoes = { habilitado: boolean; remetentes: { id: string; nome: string; modelos: Modelo[] }[] };
+type Modelo = { id: string; nome: string; boleto_dias?: number | null };
+type Opcoes = { habilitado: boolean; hoje?: string; remetentes: { id: string; nome: string; modelos: Modelo[] }[] };
 type Resultado = { id: string; status: string; detalhe: string | null };
 type FiltrosConsulta =
   { origem: "inadimplencia"; empresa?: number; centro_custo?: number } |
@@ -26,6 +26,7 @@ const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const formatarData = (data: string) => data.split("-").reverse().join("/");
 const normalizar = (texto: string) => texto.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{Diacritic}/gu, "");
+const chaveParcela = (item: Parcela) => `${item.titulo}/${item.parcela}`;
 
 export default function CobrancaConfig({ inadimplencia = false }: { inadimplencia?: boolean }) {
   const [clientes, setClientes] = useState<Cliente[] | null>(null);
@@ -45,7 +46,17 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const [enviando, setEnviando] = useState(false);
   const [resultados, setResultados] = useState<Resultado[]>([]);
   const [erroEnvio, setErroEnvio] = useState("");
-  const modelos = opcoes?.remetentes.find(item => item.id === remetente)?.modelos ?? [];
+  const [parcelasEscolhidas, setParcelasEscolhidas] = useState<Record<string, string>>({});
+  const [boletosValidados, setBoletosValidados] = useState<Resultado[]>([]);
+  const [validandoBoletos, setValidandoBoletos] = useState(false);
+  const [envioIniciado, setEnvioIniciado] = useState(false);
+  const modelosDoRemetente = opcoes?.remetentes.find(item => item.id === remetente)?.modelos ?? [];
+  const modelos = modelosDoRemetente.filter(item => !inadimplencia || item.boleto_dias == null);
+  const diasBoleto = modelos.find(item => item.id === modelo)?.boleto_dias;
+  const comBoleto = diasBoleto != null;
+  const vencimentoBoleto = diasBoleto != null && opcoes?.hoje
+    ? new Date(Date.parse(opcoes.hoje) + diasBoleto * 86_400_000).toISOString().slice(0, 10)
+    : "";
 
   const visiveis = (clientes ?? []).filter((cliente) => {
     const termo = normalizar(busca.trim());
@@ -55,6 +66,27 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const selecao = (clientes ?? []).filter(({ id }) => selecionados.has(id));
   const totalSelecionado = selecao.reduce((total, cliente) => total + Number(cliente.saldo), 0);
   const todosVisiveis = visiveis.length > 0 && visiveis.every(({ id }) => selecionados.has(id));
+  const boletosProntos = boletosValidados.length === selecao.length &&
+    boletosValidados.every(item => item.status === "disponivel");
+
+  function parcelasElegiveis(cliente: Cliente) {
+    return cliente.parcelas.filter(item => item.vencimento === vencimentoBoleto);
+  }
+
+  function parcelaEscolhida(cliente: Cliente) {
+    const elegiveis = parcelasElegiveis(cliente);
+    if (elegiveis.length === 1) return elegiveis[0];
+    return elegiveis.find(item => chaveParcela(item) === parcelasEscolhidas[cliente.id]);
+  }
+
+  function dadosDestinatario(cliente: Cliente) {
+    const boleto = comBoleto ? parcelaEscolhida(cliente) : undefined;
+    return {
+      id: cliente.id,
+      versao: cliente.versao,
+      boleto: boleto && { titulo: boleto.titulo, parcela: boleto.parcela },
+    };
+  }
 
   function selecionar(ids: string[], marcado: boolean) {
     setSelecionados((anteriores) => {
@@ -148,12 +180,46 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     setResultados([]);
     setErroEnvio("");
     setChaveEnvio("");
+    setParcelasEscolhidas({});
+    setBoletosValidados([]);
+    setEnvioIniciado(false);
     setRevisar(true);
+  }
+
+  async function validarBoletos() {
+    if (!consulta || !comBoleto || validandoBoletos || selecao.some(cliente => !parcelaEscolhida(cliente))) return;
+    const { chave, ...filtros } = consulta;
+    setValidandoBoletos(true);
+    setBoletosValidados([]);
+    setErroEnvio("");
+    try {
+      const resultados: Resultado[] = [];
+      for (let i = 0; i < selecao.length; i += 5) {
+        const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/boletos/validar`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Zenvia-Preview-Key": chave },
+          body: JSON.stringify({ ...filtros, id: lote, remetente, modelo, clientes: selecao.slice(i, i + 5).map(dadosDestinatario) }),
+        });
+        const dados = await resposta.json();
+        if (!resposta.ok) {
+          setErroEnvio(typeof dados.detail === "string" ? dados.detail : "Não foi possível conferir os boletos.");
+          return;
+        }
+        resultados.push(...dados.resultados);
+        if (dados.resultados.some((item: Resultado) => item.status !== "disponivel")) break;
+      }
+      setBoletosValidados(resultados);
+    } catch {
+      setErroEnvio("Não foi possível conferir os boletos no Sienge.");
+    } finally {
+      setValidandoBoletos(false);
+    }
   }
 
   async function enviarSelecionados(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!consulta || !modelo || !remetente || enviando || !opcoes?.habilitado || !chaveEnvio) return;
+    if (comBoleto && !boletosProntos) return;
     const { chave, ...filtros } = consulta;
     const concluidos = new Set(resultados.map(({ id }) => id));
     const pendentes = selecao.filter(({ id }) => !concluidos.has(id));
@@ -163,10 +229,11 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
       "X-Zenvia-Send-Key": chaveEnvio,
     };
     setEnviando(true);
+    setEnvioIniciado(true);
     setErroEnvio("");
     try {
       for (let i = 0; i < pendentes.length; i += 5) {
-        const clientes = pendentes.slice(i, i + 5).map(({ id, versao }) => ({ id, versao }));
+        const clientes = pendentes.slice(i, i + 5).map(dadosDestinatario);
         const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/enviar`, {
           method: "POST",
           headers,
@@ -330,7 +397,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         </DialogContent>
       </Dialog>
 
-      <Dialog open={revisar} onOpenChange={(aberto) => { if (!enviando) setRevisar(aberto); }}>
+      <Dialog open={revisar} onOpenChange={(aberto) => { if (!enviando && !validandoBoletos) setRevisar(aberto); }}>
         <DialogContent className="max-h-[85vh] overflow-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Revisão da cobrança</DialogTitle>
@@ -339,23 +406,71 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
               {remetente && modelo && ` Remetente: ${opcoes?.remetentes.find(item => item.id === remetente)?.nome}. Modelo: ${modelos.find(item => item.id === modelo)?.nome}.`}
             </DialogDescription>
           </DialogHeader>
+          {comBoleto && (
+            <p className="text-sm text-muted-foreground">
+              Selecione os boletos com vencimento em {formatarData(vencimentoBoleto)}. O texto deste modelo informa que o boleto também foi enviado por e-mail.
+            </p>
+          )}
           <ul className="divide-y">
             {selecao.map((cliente) => (
               <li key={cliente.id} className="py-3">
                 <p className="font-medium">{cliente.nome} · {moeda.format(Number(cliente.saldo))}</p>
-                <ul className="mt-1 text-sm text-muted-foreground">
+                {comBoleto ? (
+                  <div className="mt-2 space-y-1">
+                    {parcelasElegiveis(cliente).length ? (
+                      <>
+                        <Label htmlFor={`boleto-${cliente.id}`}>Parcela do boleto</Label>
+                        <select
+                          id={`boleto-${cliente.id}`}
+                          className="w-full rounded-md border bg-background p-2 text-sm"
+                          value={parcelasElegiveis(cliente).length === 1
+                            ? chaveParcela(parcelasElegiveis(cliente)[0])
+                            : parcelasEscolhidas[cliente.id] ?? ""}
+                          disabled={envioIniciado || validandoBoletos}
+                          onChange={(event) => {
+                            setParcelasEscolhidas({ ...parcelasEscolhidas, [cliente.id]: event.target.value });
+                            setBoletosValidados([]);
+                            setErroEnvio("");
+                          }}
+                        >
+                          <option value="">Escolher parcela</option>
+                          {parcelasElegiveis(cliente).map(item => (
+                            <option key={chaveParcela(item)} value={chaveParcela(item)}>
+                              Título {item.titulo}, parcela {item.parcela} · {moeda.format(Number(item.saldo))}
+                            </option>
+                          ))}
+                        </select>
+                      </>
+                    ) : <p className="text-sm text-destructive">Nenhuma parcela vence nessa data. Retire este cliente da seleção.</p>}
+                    {boletosValidados.filter(item => item.id === cliente.id).map(item => (
+                      <p key={item.id} className={item.detalhe ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+                        {item.detalhe || "Segunda via disponível no Sienge"}
+                      </p>
+                    ))}
+                  </div>
+                ) : <ul className="mt-1 text-sm text-muted-foreground">
                   {cliente.parcelas.map((parcela) => (
                     <li key={`${parcela.titulo}-${parcela.parcela}`}>
                       Título {parcela.titulo}, parcela {parcela.parcela} · {formatarData(parcela.vencimento)} · {moeda.format(Number(parcela.saldo))}
                     </li>
                   ))}
-                </ul>
+                </ul>}
               </li>
             ))}
           </ul>
           {opcoes?.habilitado && remetente && modelo && (
             <form onSubmit={enviarSelecionados} className="space-y-3 border-t pt-4">
-              {resultados.length < selecao.length && (
+              {comBoleto && !envioIniciado && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={validandoBoletos || selecao.some(cliente => !parcelaEscolhida(cliente))}
+                  onClick={validarBoletos}
+                >
+                  {validandoBoletos ? "Conferindo boletos…" : "Conferir boletos no Sienge"}
+                </Button>
+              )}
+              {resultados.length < selecao.length && (!comBoleto || boletosProntos) && (
                 <>
                   <Label htmlFor="chave-envio">Chave de autorização de envio</Label>
                   <Input id="chave-envio" type="password" autoComplete="off" required value={chaveEnvio}

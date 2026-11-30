@@ -1,12 +1,14 @@
 """Envios de cobrança iniciados manualmente no painel."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from hashlib import sha256
 from hmac import compare_digest
 import json
 import os
 import re
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -20,13 +22,15 @@ from zenvia_piloto import RespostaZenvia, autorizar_previa, enviar_template, lis
 router = APIRouter(prefix="/zenvia/cobranca-manual", tags=["Cobrança manual"])
 TABELA = "zenvia_envios_manuais"
 SegredoEnvio = Annotated[str | None, Header(alias="X-Zenvia-Send-Key")]
-IdCliente = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,19}$")]
+IdSienge = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,19}$")]
+FUSO_COBRANCA = ZoneInfo("America/Sao_Paulo")
 
 
 class Modelo(BaseModel):
     id: str = Field(min_length=1)
     nome: str = Field(min_length=1)
     campos: dict[str, Literal["cliente", "saldo", "vencimento", "quantidade"]] = Field(default_factory=dict)
+    boleto_dias: int | None = Field(default=None, ge=0, le=30)
 
 
 class Remetente(BaseModel):
@@ -39,9 +43,15 @@ class Catalogo(BaseModel):
     remetentes: list[Remetente] = Field(min_length=1)
 
 
+class ParcelaSelecionada(BaseModel):
+    titulo: IdSienge
+    parcela: IdSienge
+
+
 class Destinatario(BaseModel):
-    id: IdCliente
+    id: IdSienge
     versao: str = Field(pattern=r"^[a-f0-9]{64}$")
+    boleto: ParcelaSelecionada | None = None
 
 
 class Lote(BaseModel):
@@ -74,7 +84,11 @@ def opcoes(response: Response):
     habilitado = bool(catalogo and all(os.getenv(chave) for chave in (
         "ZENVIA_API_TOKEN", "ZENVIA_SEND_KEY", "SUPABASE_SERVICE_ROLE_KEY"
     )))
-    return {"habilitado": habilitado, "remetentes": catalogo.remetentes if catalogo else []}
+    return {
+        "habilitado": habilitado,
+        "remetentes": catalogo.remetentes if catalogo else [],
+        "hoje": datetime.now(FUSO_COBRANCA).date(),
+    }
 
 
 @router.get("/historico", dependencies=[Depends(autorizar_previa)])
@@ -144,6 +158,96 @@ def resposta_cliente(id_cliente: str, status: str, detalhe: str | None = None) -
     return {"id": id_cliente, "status": status, "detalhe": detalhe}
 
 
+class BoletoIndisponivel(ValueError):
+    pass
+
+
+def preparar_boleto(destino: Destinatario, cliente: dict, dias: int, dia: str) -> tuple[dict, str]:
+    from sienge.sienge_config import BASE_URL, json_headers
+
+    escolha = destino.boleto
+    if escolha is None:
+        raise BoletoIndisponivel("Selecione a parcela do boleto.")
+    parcela = next((item for item in cliente["parcelas"]
+                    if (item["titulo"], item["parcela"]) == (escolha.titulo, escolha.parcela)), None)
+    if parcela is None:
+        raise BoletoIndisponivel("A parcela selecionada não está mais em aberto na consulta.")
+    vencimento = date.fromisoformat(dia) + timedelta(days=dias)
+    if parcela["vencimento"] != vencimento.isoformat():
+        raise BoletoIndisponivel(f"Este modelo exige vencimento em {vencimento:%d/%m/%Y}.")
+
+    try:
+        resposta = requests.get(
+            f"{BASE_URL}/payment-slip-notification",
+            headers=json_headers,
+            params={"billReceivableId": escolha.titulo, "installmentId": escolha.parcela},
+            timeout=10,
+            allow_redirects=False,
+        )
+        if resposta.status_code in (401, 403):
+            raise BoletoIndisponivel("A API do Sienge precisa de acesso à geração de boleto de segunda via.")
+        if resposta.status_code == 429:
+            raise BoletoIndisponivel("O Sienge atingiu o limite de consultas de boletos.")
+        if resposta.status_code in (404, 422):
+            raise BoletoIndisponivel("O Sienge não disponibilizou a segunda via desta parcela.")
+        if resposta.status_code != 200:
+            raise BoletoIndisponivel(f"Não foi possível consultar o boleto no Sienge (HTTP {resposta.status_code}).")
+        resultados = resposta.json().get("results")
+        link = resultados[0].get("urlReport") if isinstance(resultados, list) and len(resultados) == 1 else None
+        partes = urlsplit(link) if isinstance(link, str) else None
+    except BoletoIndisponivel:
+        raise
+    except (requests.RequestException, ValueError, AttributeError):
+        raise BoletoIndisponivel("Não foi possível obter um boleto válido do Sienge.") from None
+    if not partes or partes.scheme != "https" or not partes.hostname or partes.username is not None:
+        raise BoletoIndisponivel("O Sienge não disponibilizou um endereço válido para o PDF do boleto.")
+    return parcela, link
+
+
+def selecionar_modelo(lote: Lote, catalogo: Catalogo | None) -> Modelo:
+    remetente = next((item for item in catalogo.remetentes if item.id == lote.remetente), None) if catalogo else None
+    modelo = next((item for item in remetente.modelos if item.id == lote.modelo), None) if remetente else None
+    if not modelo:
+        raise HTTPException(422, "O modelo escolhido não está vinculado a esse remetente.")
+    if modelo.boleto_dias is not None and lote.origem != "cobranca":
+        raise HTTPException(422, "Este lembrete com boleto é exclusivo da Cobrança Manual.")
+    if len({cliente.id for cliente in lote.clientes}) != len(lote.clientes):
+        raise HTTPException(422, "A seleção contém clientes repetidos.")
+    return modelo
+
+
+def consultar_clientes_do_lote(lote: Lote) -> dict:
+    if lote.origem == "inadimplencia":
+        atualizados = listar_clientes_inadimplencia(lote.empresa, lote.centro_custo)
+    else:
+        if lote.centro_custo is None or lote.inicio is None or lote.fim is None:
+            raise HTTPException(422, "Informe o centro de custo e o período da cobrança.")
+        atualizados = listar_clientes_cobranca(lote.centro_custo, lote.inicio, lote.fim, lote.apenas_vencidas)
+    return {item["id"]: item for item in atualizados}
+
+
+@router.post("/boletos/validar", dependencies=[Depends(autorizar_previa)])
+def validar_boletos(lote: Lote, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    modelo = selecionar_modelo(lote, ler_catalogo())
+    if modelo.boleto_dias is None:
+        raise HTTPException(422, "Escolha um modelo com boleto.")
+    clientes = consultar_clientes_do_lote(lote)
+    dia = datetime.now(FUSO_COBRANCA).date().isoformat()
+    resultados = []
+    for destino in lote.clientes:
+        cliente = clientes.get(destino.id)
+        if not cliente or cliente["versao"] != destino.versao:
+            resultados.append(resposta_cliente(destino.id, "ignorado", "A consulta mudou. Atualize os dados do Sienge."))
+            continue
+        try:
+            preparar_boleto(destino, cliente, modelo.boleto_dias, dia)
+            resultados.append(resposta_cliente(destino.id, "disponivel"))
+        except BoletoIndisponivel as erro:
+            resultados.append(resposta_cliente(destino.id, "ignorado", str(erro)))
+    return {"resultados": resultados}
+
+
 def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, modelo: Modelo, token: str, dia: str):
     id_cliente = destino.id
     registro = {
@@ -167,6 +271,19 @@ def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, 
     if not telefone:
         return resposta_cliente(id_cliente, "ignorado", "O cliente não possui telefone brasileiro válido.")
 
+    link = None
+    if modelo.boleto_dias is not None:
+        try:
+            parcela, link = preparar_boleto(destino, cliente, modelo.boleto_dias, dia)
+        except BoletoIndisponivel as erro:
+            return resposta_cliente(id_cliente, "ignorado", str(erro))
+        cliente = {**cliente, "saldo": parcela["saldo"], "parcelas": [parcela]}
+        registro["versao"] = sha256(f'boleto:{parcela["titulo"]}:{parcela["parcela"]}'.encode()).hexdigest()
+
+    campos = campos_modelo(modelo, cliente)
+    if link is not None:
+        campos["documentUrl"] = link
+
     try:
         db.table(TABELA).insert(registro).execute()
     except APIError as erro:
@@ -175,10 +292,12 @@ def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, 
         existente = buscar_registro()
         if existente:
             return resposta_cliente(id_cliente, existente[0]["status"], existente[0].get("detalhe"))
-        return resposta_cliente(id_cliente, "ignorado", "Já existe um envio para esse modelo e saldo nesta data.")
+        detalhe = ("Já existe um envio para este boleto e modelo nesta data." if modelo.boleto_dias is not None
+                   else "Já existe um envio para esse modelo e saldo nesta data.")
+        return resposta_cliente(id_cliente, "ignorado", detalhe)
 
     try:
-        mensagem_id = enviar_template(token, lote.remetente, modelo.id, telefone, campos_modelo(modelo, cliente))
+        mensagem_id = enviar_template(token, lote.remetente, modelo.id, telefone, campos)
         status, detalhe = "aceito", None
     except RespostaZenvia as erro:
         mensagem_id, status, detalhe = None, erro.status, str(erro)
@@ -196,25 +315,14 @@ def enviar(lote: Lote, chave_envio: SegredoEnvio = None):
         raise HTTPException(503, "O envio pela Zenvia ainda não foi configurado.")
     if not chave_envio or not compare_digest(chave_envio.encode(), esperada.encode()):
         raise HTTPException(401, "Chave de envio inválida.")
-    remetente = next((item for item in catalogo.remetentes if item.id == lote.remetente), None)
-    modelo = next((item for item in remetente.modelos if item.id == lote.modelo), None) if remetente else None
-    if not modelo:
-        raise HTTPException(422, "O modelo escolhido não está vinculado a esse remetente.")
-    if len({cliente.id for cliente in lote.clientes}) != len(lote.clientes):
-        raise HTTPException(422, "A seleção contém clientes repetidos.")
+    modelo = selecionar_modelo(lote, catalogo)
 
     from supabase_client import supabase
 
     if supabase is None:
         raise HTTPException(503, "O registro de envios está indisponível.")
-    if lote.origem == "inadimplencia":
-        atualizados = listar_clientes_inadimplencia(lote.empresa, lote.centro_custo)
-    else:
-        if lote.centro_custo is None or lote.inicio is None or lote.fim is None:
-            raise HTTPException(422, "Informe o centro de custo e o período da cobrança.")
-        atualizados = listar_clientes_cobranca(lote.centro_custo, lote.inicio, lote.fim, lote.apenas_vencidas)
-    clientes = {item["id"]: item for item in atualizados}
-    dia = datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat()
+    clientes = consultar_clientes_do_lote(lote)
+    dia = datetime.now(FUSO_COBRANCA).date().isoformat()
     try:
         return {"resultados": [
             enviar_cliente(supabase, lote, destino, clientes.get(destino.id), modelo, token, dia)
