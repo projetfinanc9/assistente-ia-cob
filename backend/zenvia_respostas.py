@@ -6,6 +6,7 @@ import logging
 import os
 import re
 from typing import Annotated
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Response
@@ -20,10 +21,58 @@ ENVIOS = "zenvia_envios_manuais"
 RESPOSTAS = "zenvia_respostas_manuais"
 logger = logging.getLogger(__name__)
 ErrosBanco = (APIError, HTTPError)
+URL_ASSINATURAS = "https://api.zenvia.com/v2/subscriptions"
+CAMINHO_WEBHOOK = "/zenvia/cobranca-manual/webhook/respostas"
 
 
 def webhook_configurado() -> bool:
     return bool(os.getenv("ZENVIA_WEBHOOK_KEY") and os.getenv("ZENVIA_API_TOKEN"))
+
+
+def registrar_webhook_no_deploy():
+    if os.getenv("ZENVIA_REGISTRAR_WEBHOOK") != "1" or not webhook_configurado():
+        return
+    base = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
+    partes = urlsplit(base)
+    if partes.scheme != "https" or not partes.hostname or partes.path or partes.query or partes.fragment:
+        logger.warning("Webhook Zenvia: endereço externo inválido.")
+        return
+    destino = base + CAMINHO_WEBHOOK
+    headers = {"X-API-TOKEN": os.environ["ZENVIA_API_TOKEN"]}
+    criterios = {"channel": "whatsapp", "direction": "IN"}
+    try:
+        consulta = requests.get(URL_ASSINATURAS, headers=headers, timeout=6, allow_redirects=False)
+        if consulta.status_code != 200:
+            logger.warning("Webhook Zenvia: consulta de assinaturas retornou HTTP %s.", consulta.status_code)
+            return
+        for assinatura in consulta.json():
+            if assinatura.get("webhook", {}).get("url") != destino:
+                continue
+            if (assinatura.get("eventType") == "MESSAGE" and assinatura.get("criteria") == criterios
+                    and assinatura.get("status") == "ACTIVE" and assinatura.get("version") == "v2"):
+                logger.info("Webhook Zenvia: assinatura ativa de mensagens recebidas no WhatsApp.")
+            else:
+                logger.warning("Webhook Zenvia: já existe uma assinatura com outra configuração para esta URL.")
+            return
+        cadastro = requests.post(
+            URL_ASSINATURAS, headers=headers, timeout=6, allow_redirects=False,
+            json={
+                "eventType": "MESSAGE",
+                "criteria": criterios,
+                "version": "v2",
+                "status": "ACTIVE",
+                "webhook": {"url": destino, "headers": {"X-Constru-Webhook-Key": os.environ["ZENVIA_WEBHOOK_KEY"]}},
+            },
+        )
+        if cadastro.status_code in (200, 201) and cadastro.json().get("status") == "ACTIVE":
+            logger.info("Webhook Zenvia: assinatura ativa de mensagens recebidas no WhatsApp.")
+        else:
+            logger.warning("Webhook Zenvia: cadastro da assinatura retornou HTTP %s.", cadastro.status_code)
+    except (requests.RequestException, ValueError, AttributeError, TypeError):
+        logger.warning("Webhook Zenvia: não foi possível confirmar o cadastro da assinatura.")
+
+
+router.add_event_handler("startup", registrar_webhook_no_deploy)
 
 
 def autorizar_webhook(chave: Annotated[str | None, Header(alias="X-Constru-Webhook-Key")] = None):
