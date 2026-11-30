@@ -25,6 +25,7 @@ interface EnvioZenvia {
   modelo_nome: string | null;
   mensagem_id: string | null;
   criado_em: string;
+  ultimas_respostas?: { texto: string | null; recebido_em: string }[];
   dados_mensagem?: {
     cliente: string;
     telefone: string;
@@ -66,6 +67,12 @@ const HistoricoZenvia = () => {
   const [detalhes, setDetalhes] = useState<EnvioZenvia | null>(null);
   const [respostas, setRespostas] = useState<RespostasZenvia | null>(null);
   const [erroRespostas, setErroRespostas] = useState(false);
+
+  const abrirDetalhes = (envio: EnvioZenvia) => {
+    setRespostas(null);
+    setErroRespostas(false);
+    setDetalhes(envio);
+  };
 
   useEffect(() => {
     if (!detalhes) return;
@@ -188,21 +195,20 @@ const HistoricoZenvia = () => {
                     <TableHead>Telefone</TableHead>
                     <TableHead>Mensagem</TableHead>
                     <TableHead>Status</TableHead>
+                    <TableHead>Respostas recebidas</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {envios.map((envio) => (
+                  {envios.map((envio) => {
+                    const ultimaResposta = envio.ultimas_respostas?.[0];
+                    return (
                     <TableRow key={`${envio.lote_id}-${envio.cliente_id}`}>
                       <TableCell className="whitespace-nowrap">{horarioEnvio.format(new Date(envio.criado_em))}</TableCell>
                       <TableCell>{envio.dados_mensagem?.cliente || `Cliente #${envio.cliente_id}`}</TableCell>
                       <TableCell className="whitespace-nowrap">{envio.dados_mensagem?.telefone || "—"}</TableCell>
                       <TableCell>
                         <Button variant="link" type="button" className="block h-auto max-w-[32rem] truncate px-0 text-left"
-                          onClick={() => {
-                            setRespostas(null);
-                            setErroRespostas(false);
-                            setDetalhes(envio);
-                          }}>
+                          onClick={() => abrirDetalhes(envio)}>
                           {envio.modelo_nome || "Ver mensagem"}
                         </Button>
                         {envio.dados_mensagem?.texto && (
@@ -217,8 +223,20 @@ const HistoricoZenvia = () => {
                       <TableCell>
                         <Badge variant="secondary">Aceito pela Zenvia</Badge>
                       </TableCell>
+                      <TableCell className="min-w-48">
+                        {ultimaResposta ? (
+                          <>
+                            <Button variant="link" type="button" className="h-auto max-w-64 justify-start whitespace-normal px-0 text-left"
+                              onClick={() => abrirDetalhes(envio)}>
+                              <span className="line-clamp-2 break-words">{ultimaResposta.texto || "Mensagem sem texto"}</span>
+                            </Button>
+                            <p className="mt-1 text-xs text-muted-foreground">{horarioEnvio.format(new Date(ultimaResposta.recebido_em))}</p>
+                          </>
+                        ) : <span className="text-sm text-muted-foreground">Sem resposta</span>}
+                      </TableCell>
                     </TableRow>
-                  ))}
+                    );
+                  })}
                 </TableBody>
               </Table>
             ) : <p className="text-sm text-muted-foreground">Nenhuma mensagem encontrada.</p>}
