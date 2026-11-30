@@ -19,10 +19,15 @@ class RespostaInvalidaSienge(ValueError):
 
 def ler_lista(url: str, parametros: dict, chave: str) -> tuple[list[dict], dict]:
     resposta = requests.get(url, headers=json_headers, params=parametros, timeout=(5, 45), allow_redirects=False)
-    resposta.raise_for_status()
+    recurso = url.rsplit("/", 1)[-1]
+    if resposta.status_code >= 400:
+        logger.warning(
+            "Inadimplência Sienge: %s HTTP %d (%s)",
+            recurso, resposta.status_code, categoria_falha(resposta),
+        )
+        resposta.raise_for_status()
     if resposta.status_code == 204:
         return [], {}
-    recurso = url.rsplit("/", 1)[-1]
     try:
         dados = resposta.json(parse_float=Decimal)
     except ValueError:
@@ -31,6 +36,20 @@ def ler_lista(url: str, parametros: dict, chave: str) -> tuple[list[dict], dict]
     if not isinstance(itens, list) or any(not isinstance(item, dict) for item in itens):
         raise RespostaInvalidaSienge(f"{recurso}: lista {chave} ausente ou inválida")
     return itens, dados
+
+
+def categoria_falha(resposta: requests.Response) -> str:
+    # Classifique somente padrões conhecidos para manter o conteúdo recebido fora dos logs.
+    texto = resposta.text[:8000].casefold()
+    categorias = (
+        (r"ora-\d+|sqlstate|sqlexception", "erro de banco no Sienge"),
+        (r"empresa.{0,25}(inválida|inexistente|não encontrada|not found)|company.{0,25}(invalid|not found)", "empresa inválida"),
+        (r"(nenhum|sem) registro|no (records|data)|não foram encontrados", "sem registros"),
+        (r"limite de requisi|rate limit|too many requests", "limite de requisições"),
+        (r"(parâmetro|parâmetros|parameter|parameters|requisição|request).{0,30}(inválid|invalid|obrigatór|required|unknown)", "parâmetros recusados"),
+        (r"tempo limite|timed out|timeout|gateway", "tempo limite do serviço"),
+    )
+    return next((label for padrao, label in categorias if re.search(padrao, texto)), "sem detalhe classificado")
 
 
 def listar_empresas() -> list[int]:
