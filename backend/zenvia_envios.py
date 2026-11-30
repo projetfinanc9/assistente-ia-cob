@@ -121,8 +121,11 @@ def listar_historico(response: Response, pagina: int, busca: str):
     inicio = (pagina - 1) * tamanho
     try:
         consulta = supabase.table(TABELA).select(
-            "lote_id,cliente_id,remetente,modelo,status,mensagem_id,criado_em,dados_mensagem"
-        ).eq("status", "aceito")
+            "lote_id,cliente_id,remetente,modelo,status,mensagem_id,criado_em,dados_mensagem,"
+            "ultimas_respostas:zenvia_respostas_manuais(texto,recebido_em)"
+        ).eq("status", "aceito").limit(1, foreign_table="ultimas_respostas")
+        # A ordem do relacionamento é independente da ordem da lista de envios.
+        consulta.params = consulta.params.set("ultimas_respostas.order", "recebido_em.desc,id.desc")
         if busca:
             # A lista lógica do PostgREST exige aspas e escape dos caracteres reservados.
             literal = re.sub(r"[\\%_*]", lambda sinal: "\\" + sinal[0], busca)
