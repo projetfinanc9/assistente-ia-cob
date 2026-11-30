@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { LacaLogo } from "@/components/LacaLogo";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const numero = new Intl.NumberFormat("pt-BR");
@@ -67,9 +68,12 @@ const Dashboard = () => {
 
   return (
     <main className="space-y-6 p-6">
-      <header>
-        <h1 className="mb-2 text-3xl font-bold">Laca Financeiro</h1>
-        <p className="text-muted-foreground">Central de cobranças e comunicação com clientes</p>
+      <header className="flex items-center gap-3">
+        <LacaLogo className="h-[3.25rem] w-[3.25rem] ring-1 ring-border" />
+        <div>
+          <h1 className="mb-1 text-3xl font-bold">Laca Financeiro</h1>
+          <p className="text-muted-foreground">Central de cobranças e comunicação com clientes</p>
+        </div>
       </header>
 
       <Card>
@@ -97,11 +101,12 @@ const Dashboard = () => {
                   value={chave} onChange={(event) => setChave(event.target.value)} required />
               </div>
             )}
-            <Button type="submit" disabled={carregando || !chave.trim()}>
+            <Button type="submit" variant="secondary" className="disabled:opacity-75" disabled={carregando || !chave.trim()}>
               {carregando ? "Consultando…" : resumo ? "Aplicar período" : "Consultar Dashboard"}
             </Button>
             {resumo && (
-              <Button type="reset" variant="outline" disabled={carregando} onClick={() => {
+              <Button type="reset" variant="outline" className="border-secondary text-accent-foreground dark:text-secondary"
+                disabled={carregando} onClick={() => {
                 void consultar();
               }}>Limpar período</Button>
             )}
