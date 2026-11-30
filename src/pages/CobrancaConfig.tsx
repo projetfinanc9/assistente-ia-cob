@@ -13,7 +13,10 @@ type Cliente = { id: string; nome: string; saldo: string; parcelas: Parcela[]; v
 type Modelo = { id: string; nome: string };
 type Opcoes = { habilitado: boolean; remetentes: { id: string; nome: string; modelos: Modelo[] }[] };
 type Resultado = { id: string; status: string; detalhe: string | null };
-type Consulta = { centro_custo: number; inicio: string; fim: string; apenas_vencidas: boolean; chave: string };
+type Consulta = { chave: string } & (
+  { origem: "inadimplencia" } |
+  { origem: "cobranca"; centro_custo: number; inicio: string; fim: string; apenas_vencidas: boolean }
+);
 const statusEnvio: Record<string, string> = {
   aceito: "Aceito pela Zenvia", recusado: "Recusado", ignorado: "Não enviado",
   incerto: "Aguardando conferência", processando: "Registrado para conferência",
@@ -24,7 +27,7 @@ const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL
 const formatarData = (data: string) => data.split("-").reverse().join("/");
 const normalizar = (texto: string) => texto.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{Diacritic}/gu, "");
 
-export default function CobrancaConfig() {
+export default function CobrancaConfig({ inadimplencia = false }: { inadimplencia?: boolean }) {
   const [clientes, setClientes] = useState<Cliente[] | null>(null);
   const [selecionados, setSelecionados] = useState(new Set<string>());
   const [busca, setBusca] = useState("");
@@ -65,19 +68,21 @@ export default function CobrancaConfig() {
   async function consultar(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const campos = new FormData(event.currentTarget);
-    const selecionada = {
+    const chave = String(campos.get("chave"));
+    const selecionada: Consulta = inadimplencia ? { origem: "inadimplencia", chave } : {
+      origem: "cobranca",
+      chave,
       centro_custo: Number(campos.get("centro_custo")),
       inicio: String(campos.get("inicio")),
       fim: String(campos.get("fim")),
       apenas_vencidas: campos.has("apenas_vencidas"),
-      chave: String(campos.get("chave")),
     };
-    const query = new URLSearchParams({
+    const caminho = selecionada.origem === "inadimplencia" ? "inadimplencia" : `clientes?${new URLSearchParams({
       centro_custo: String(selecionada.centro_custo),
       inicio: selecionada.inicio,
       fim: selecionada.fim,
       apenas_vencidas: String(selecionada.apenas_vencidas),
-    });
+    })}`;
     const headers = { "X-Zenvia-Preview-Key": selecionada.chave };
     setCarregando(true);
     setErro("");
@@ -89,7 +94,7 @@ export default function CobrancaConfig() {
     setBusca("");
     setSelecionados(new Set());
     try {
-      const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/clientes?${query}`, {
+      const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/${caminho}`, {
         headers,
         cache: "no-store",
       });
@@ -156,37 +161,46 @@ export default function CobrancaConfig() {
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-4 md:p-6">
       <header>
-        <h1 className="text-3xl font-bold tracking-tight">Cobrança manual</h1>
-        <p className="mt-1 text-muted-foreground">Consulte as parcelas em aberto no Sienge e escolha os clientes da cobrança.</p>
+        <h1 className="text-3xl font-bold tracking-tight">{inadimplencia ? "Cobrança de inadimplência" : "Cobrança manual"}</h1>
+        <p className="mt-1 text-muted-foreground">
+          {inadimplencia ? "Consulte os títulos classificados como inadimplentes no Sienge e selecione os clientes para cobrar pela Zenvia."
+            : "Consulte as parcelas em aberto no Sienge e escolha os clientes da cobrança."}
+        </p>
       </header>
 
       <Card>
-        <CardHeader><CardTitle>Consultar clientes</CardTitle></CardHeader>
+        <CardHeader><CardTitle>{inadimplencia ? "Consultar títulos inadimplentes" : "Consultar clientes"}</CardTitle></CardHeader>
         <CardContent>
           <form onSubmit={consultar} className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="space-y-1">
-                <Label htmlFor="centro">ID do centro de custo</Label>
-                <Input id="centro" name="centro_custo" type="number" min="1" required />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="inicio">Vencimento de</Label>
-                <Input id="inicio" name="inicio" type="date" required />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="fim">Vencimento até</Label>
-                <Input id="fim" name="fim" type="date" required />
-              </div>
+              {!inadimplencia && (
+                <>
+                  <div className="space-y-1">
+                    <Label htmlFor="centro">ID do centro de custo</Label>
+                    <Input id="centro" name="centro_custo" type="number" min="1" required />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="inicio">Vencimento de</Label>
+                    <Input id="inicio" name="inicio" type="date" required />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="fim">Vencimento até</Label>
+                    <Input id="fim" name="fim" type="date" required />
+                  </div>
+                </>
+              )}
               <div className="space-y-1">
                 <Label htmlFor="chave">Chave de acesso</Label>
                 <Input id="chave" name="chave" type="password" autoComplete="off" required />
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-4">
-              <Label className="flex items-center gap-2">
-                <input name="apenas_vencidas" type="checkbox" className="accent-primary" />
-                Apenas parcelas vencidas
-              </Label>
+              {!inadimplencia && (
+                <Label className="flex items-center gap-2">
+                  <input name="apenas_vencidas" type="checkbox" className="accent-primary" />
+                  Apenas parcelas vencidas
+                </Label>
+              )}
               <Button type="submit" disabled={carregando}>
                 <Search className="mr-2 h-4 w-4" />{carregando ? "Consultando…" : "Buscar no Sienge"}
               </Button>
@@ -198,7 +212,7 @@ export default function CobrancaConfig() {
 
       {clientes && (
         <Card>
-          <CardHeader><CardTitle>Clientes com parcelas em aberto</CardTitle></CardHeader>
+          <CardHeader><CardTitle>{inadimplencia ? "Clientes com títulos inadimplentes" : "Clientes com parcelas em aberto"}</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <div className="flex flex-wrap items-end gap-3">
               <div className="min-w-52 flex-1 space-y-1">
@@ -216,7 +230,7 @@ export default function CobrancaConfig() {
             {visiveis.length > 0 ? (
               <Table>
                 <TableHeader>
-                  <TableRow><TableHead>Selecionar</TableHead><TableHead>Cliente</TableHead><TableHead>Parcelas</TableHead><TableHead>Saldo em aberto</TableHead></TableRow>
+                  <TableRow><TableHead>Selecionar</TableHead><TableHead>Cliente</TableHead>{inadimplencia && <TableHead>Títulos</TableHead>}<TableHead>Parcelas</TableHead><TableHead>Saldo em aberto</TableHead></TableRow>
                 </TableHeader>
                 <TableBody>
                   {visiveis.map((cliente) => (
@@ -227,6 +241,7 @@ export default function CobrancaConfig() {
                           onCheckedChange={(marcado) => selecionar([cliente.id], marcado === true)} />
                       </TableCell>
                       <TableCell className="font-medium">{cliente.nome} <span className="text-muted-foreground">#{cliente.id}</span></TableCell>
+                      {inadimplencia && <TableCell>{[...new Set(cliente.parcelas.map(item => item.titulo))].join(", ")}</TableCell>}
                       <TableCell>{cliente.parcelas.length}</TableCell>
                       <TableCell>{moeda.format(Number(cliente.saldo))}</TableCell>
                     </TableRow>
