@@ -1,4 +1,4 @@
-import { Home, Settings, History, MessageSquare, Bell, CircleAlert, Building2, Phone } from "lucide-react";
+import { Home, Settings, History, MessageSquare, Bell, CircleAlert } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import {
   Sidebar,
@@ -17,8 +17,6 @@ const menuItems = [
   { title: "Histórico", url: "/history", icon: History },
   { title: "Inadimplência", url: "/inadimplencia", icon: CircleAlert },
   { title: "Cobrança", url: "/cobranca-config", icon: Bell },
-  { title: "Empreendimentos", url: "/enterprises", icon: Building2 },
-  { title: "WhatsApp", url: "/whatsapp-configs", icon: Phone },
   { title: "Configurações", url: "/settings", icon: Settings },
 ];
 
