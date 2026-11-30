@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Paperclip, RefreshCw, Search } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -34,6 +34,20 @@ interface EnvioZenvia {
   } | null;
 }
 
+interface RespostasZenvia {
+  resposta_automatica: string | null;
+  aviso_status: "processando" | "aceito" | "incerto" | "recusado" | null;
+  aviso_em: string | null;
+  respostas: { id: string; texto: string | null; recebido_em: string }[];
+}
+
+const statusAviso = {
+  processando: "Envio em processamento",
+  aceito: "Aceito pela Zenvia",
+  incerto: "Envio sem confirmação",
+  recusado: "Recusado pela Zenvia",
+};
+
 const horarioEnvio = new Intl.DateTimeFormat("pt-BR", {
   dateStyle: "short",
   timeStyle: "short",
@@ -50,6 +64,27 @@ const HistoricoZenvia = () => {
   const [busca, setBusca] = useState("");
   const [buscaAtiva, setBuscaAtiva] = useState("");
   const [detalhes, setDetalhes] = useState<EnvioZenvia | null>(null);
+  const [respostas, setRespostas] = useState<RespostasZenvia | null>(null);
+  const [erroRespostas, setErroRespostas] = useState(false);
+
+  useEffect(() => {
+    if (!detalhes) return;
+    const controlador = new AbortController();
+    const lote = encodeURIComponent(detalhes.lote_id);
+    const cliente = encodeURIComponent(detalhes.cliente_id);
+    fetch(`${API_URL}/zenvia/cobranca-manual/historico/${lote}/${cliente}/respostas`, {
+      headers: { "X-Zenvia-Preview-Key": chave.trim() },
+      cache: "no-store",
+      signal: controlador.signal,
+    }).then(async (resposta) => {
+      if (!resposta.ok) throw new Error();
+      const dados = await resposta.json();
+      if (!controlador.signal.aborted) setRespostas(dados);
+    }).catch(() => {
+      if (!controlador.signal.aborted) setErroRespostas(true);
+    });
+    return () => controlador.abort();
+  }, [chave, detalhes]);
 
   const consultar = async (numeroPagina: number, termo = buscaAtiva) => {
     setCarregando(true);
@@ -163,7 +198,11 @@ const HistoricoZenvia = () => {
                       <TableCell className="whitespace-nowrap">{envio.dados_mensagem?.telefone || "—"}</TableCell>
                       <TableCell>
                         <Button variant="link" type="button" className="block h-auto max-w-[32rem] truncate px-0 text-left"
-                          onClick={() => setDetalhes(envio)}>
+                          onClick={() => {
+                            setRespostas(null);
+                            setErroRespostas(false);
+                            setDetalhes(envio);
+                          }}>
                           {envio.modelo_nome || "Ver mensagem"}
                         </Button>
                         {envio.dados_mensagem?.texto && (
@@ -227,6 +266,33 @@ const HistoricoZenvia = () => {
                   <Paperclip className="h-4 w-4" /> Boleto PDF · Título {detalhes.dados_mensagem.anexo.titulo}, parcela {detalhes.dados_mensagem.anexo.parcela}
                 </p>
               )}
+              <section className="space-y-3 border-t pt-3 text-sm">
+                <h3 className="font-medium">Respostas recebidas</h3>
+                {!respostas && (
+                  <p className="text-muted-foreground">
+                    {erroRespostas ? "Não foi possível carregar as respostas." : "Consultando respostas…"}
+                  </p>
+                )}
+                {respostas?.respostas.length === 0 && (
+                  <p className="text-muted-foreground">Nenhuma resposta registrada.</p>
+                )}
+                {respostas?.respostas.map((mensagem) => (
+                  <div key={mensagem.id} className="rounded-md bg-muted p-3">
+                    <p className="mb-1 text-xs text-muted-foreground">{horarioEnvio.format(new Date(mensagem.recebido_em))}</p>
+                    <p className="whitespace-pre-wrap break-words">{mensagem.texto || "Mensagem sem texto."}</p>
+                  </div>
+                ))}
+                {respostas?.resposta_automatica && (
+                  <div className="space-y-1">
+                    <h3 className="font-medium">Resposta automática</h3>
+                    <p className="whitespace-pre-wrap break-words">{respostas.resposta_automatica}</p>
+                    <p className="text-muted-foreground">
+                      {respostas.aviso_status ? statusAviso[respostas.aviso_status] : "Aguardando resposta do cliente"}
+                      {respostas.aviso_em && ` · ${horarioEnvio.format(new Date(respostas.aviso_em))}`}
+                    </p>
+                  </div>
+                )}
+              </section>
             </DialogContent>
           )}
         </Dialog>
