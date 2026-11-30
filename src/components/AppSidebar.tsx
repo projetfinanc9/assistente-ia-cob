@@ -1,9 +1,11 @@
-import { Home, Settings, History, Bell, CircleAlert } from "lucide-react";
+import { Home, Settings, History, Bell, CircleAlert, Moon, Sun } from "lucide-react";
+import { useTheme } from "next-themes";
 import { NavLink } from "react-router-dom";
 import { LacaLogo } from "@/components/LacaLogo";
 import {
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
@@ -23,6 +25,8 @@ const menuItems = [
 
 export function AppSidebar() {
   const { open } = useSidebar();
+  const { theme, setTheme } = useTheme();
+  const temaEscuro = theme === "dark";
 
   return (
     <Sidebar collapsible="icon">
@@ -53,6 +57,23 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
+      <SidebarFooter className="border-t border-sidebar-border">
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              type="button"
+              role="switch"
+              aria-label="Tema escuro"
+              aria-checked={temaEscuro}
+              tooltip={temaEscuro ? "Usar tema claro" : "Usar tema escuro"}
+              onClick={() => setTheme(temaEscuro ? "light" : "dark")}
+            >
+              {temaEscuro ? <Moon aria-hidden="true" /> : <Sun aria-hidden="true" />}
+              <span>{temaEscuro ? "Tema escuro" : "Tema claro"}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
     </Sidebar>
   );
 }
