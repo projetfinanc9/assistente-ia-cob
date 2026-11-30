@@ -27,9 +27,11 @@ TABELA = "zenvia_envios_manuais"
 SegredoEnvio = Annotated[str | None, Header(alias="X-Zenvia-Send-Key")]
 IdSienge = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,19}$")]
 FUSO_COBRANCA = ZoneInfo("America/Sao_Paulo")
+CENTRO_QUINTA_DA_LIBERDADE = 87
 VINCULOS_EMPREENDIMENTOS = {
     53: ("Quinta das Flores", "559184095229"),
     86: ("Quinta das Mangueiras", "559184165990"),
+    CENTRO_QUINTA_DA_LIBERDADE: ("Quinta da Liberdade", ""),
     135: ("Quinta das Orquídeas", "559184295040"),
 }
 
@@ -117,7 +119,9 @@ def empreendimentos_cobranca(response: Response):
     try:
         registros = supabase.table("empreendimentos_cobranca").select(
             "enterprise_id,company_id,enterprise_codes"
-        ).eq("ativo", True).in_("enterprise_id", list(VINCULOS_EMPREENDIMENTOS)).execute().data
+        ).in_("enterprise_id", list(VINCULOS_EMPREENDIMENTOS)).or_(
+            f"ativo.eq.true,enterprise_id.eq.{CENTRO_QUINTA_DA_LIBERDADE}"
+        ).execute().data
     except (APIError, HTTPError):
         raise HTTPException(503, "Não foi possível carregar os empreendimentos cadastrados.") from None
     opcoes = []
