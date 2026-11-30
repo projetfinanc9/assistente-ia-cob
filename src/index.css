@@ -2,101 +2,105 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
-All colors MUST be HSL.
-*/
+/* Paleta blue-orange em HSL, com ajustes de contraste para os componentes. */
 
 @layer base {
   :root {
     --background: 0 0% 100%;
-    --foreground: 222 47% 11%;
+    --foreground: 217.2414 32.5843% 17.4510%;
 
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
+    --card-foreground: 217.2414 32.5843% 17.4510%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 222 47% 11%;
+    --popover-foreground: 217.2414 32.5843% 17.4510%;
 
-    --primary: 217 91% 60%;
-    --primary-foreground: 0 0% 100%;
+    --primary: 222.2222 47.3684% 11.1765%;
+    --primary-foreground: 210.0000 40.0000% 98.0392%;
 
-    --secondary: 210 40% 96%;
-    --secondary-foreground: 222 47% 11%;
+    --secondary: 24.5815 94.9791% 53.1373%;
+    --secondary-foreground: 222.2222 47.3684% 11.1765%;
 
-    --muted: 210 40% 96%;
-    --muted-foreground: 215 16% 47%;
+    --muted: 210.0000 40.0000% 96.0784%;
+    --muted-foreground: 215.3846 16.3180% 46.8627%;
 
-    --accent: 142 76% 36%;
-    --accent-foreground: 0 0% 100%;
+    --accent: 33.3333 100% 96.4706%;
+    --accent-foreground: 24 88% 32%;
 
     --success: 142 76% 36%;
     --success-foreground: 0 0% 100%;
 
-    --destructive: 0 84% 60%;
-    --destructive-foreground: 0 0% 100%;
+    --destructive: 0 72% 45%;
+    --destructive-foreground: 210.0000 40.0000% 98.0392%;
 
-    --border: 214 32% 91%;
-    --input: 214 32% 91%;
-    --ring: 217 91% 60%;
+    --border: 214.2857 31.8182% 91.3725%;
+    --input: 214.2857 31.8182% 91.3725%;
+    --ring: 217.2414 32.5843% 17.4510%;
 
     --radius: 0.5rem;
 
-    --sidebar-background: 222 47% 11%;
-    --sidebar-foreground: 210 40% 98%;
-    --sidebar-primary: 217 91% 60%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 217 33% 17%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 217 33% 17%;
-    --sidebar-ring: 217 91% 60%;
+    --sidebar-background: 210.0000 40.0000% 98.0392%;
+    --sidebar-foreground: 217.2414 32.5843% 17.4510%;
+    --sidebar-primary: 217.2414 32.5843% 17.4510%;
+    --sidebar-primary-foreground: 210.0000 40.0000% 98.0392%;
+    --sidebar-accent: 33.3333 100% 96.4706%;
+    --sidebar-accent-foreground: 24 88% 32%;
+    --sidebar-border: 214.2857 31.8182% 91.3725%;
+    --sidebar-ring: 217.2414 32.5843% 17.4510%;
 
-    --chart-1: 217 91% 60%;
-    --chart-2: 142 76% 36%;
-    --chart-3: 45 93% 47%;
-    --chart-4: 280 65% 60%;
-    --chart-5: 340 82% 52%;
+    --chart-1: 217.2414 32.5843% 17.4510%;
+    --chart-2: 24.5815 94.9791% 53.1373%;
+    --chart-3: 215.2941 25.0000% 26.6667%;
+    --chart-4: 27.0157 95.9799% 60.9804%;
+    --chart-5: 215.2941 19.3182% 34.5098%;
   }
 
   .dark {
-    --background: 222 47% 11%;
-    --foreground: 210 40% 98%;
+    --background: 222.2222 47.3684% 11.1765%;
+    --foreground: 210.0000 40.0000% 98.0392%;
 
-    --card: 217 33% 17%;
-    --card-foreground: 210 40% 98%;
+    --card: 217.2414 32.5843% 17.4510%;
+    --card-foreground: 210.0000 40.0000% 98.0392%;
 
-    --popover: 217 33% 17%;
-    --popover-foreground: 210 40% 98%;
+    --popover: 217.2414 32.5843% 17.4510%;
+    --popover-foreground: 210.0000 40.0000% 98.0392%;
 
-    --primary: 217 91% 60%;
-    --primary-foreground: 0 0% 100%;
+    --primary: 210.0000 40.0000% 98.0392%;
+    --primary-foreground: 222.2222 47.3684% 11.1765%;
 
-    --secondary: 217 33% 17%;
-    --secondary-foreground: 210 40% 98%;
+    --secondary: 24.5815 94.9791% 53.1373%;
+    --secondary-foreground: 222.2222 47.3684% 11.1765%;
 
-    --muted: 217 33% 17%;
-    --muted-foreground: 215 20% 65%;
+    --muted: 215.2941 25.0000% 26.6667%;
+    --muted-foreground: 215.0000 20.2247% 65.0980%;
 
-    --accent: 142 76% 36%;
-    --accent-foreground: 0 0% 100%;
+    --accent: 24.5815 94.9791% 53.1373%;
+    --accent-foreground: 222.2222 47.3684% 11.1765%;
 
     --success: 142 76% 36%;
     --success-foreground: 0 0% 100%;
 
-    --destructive: 0 63% 31%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 84% 70%;
+    --destructive-foreground: 222.2222 47.3684% 11.1765%;
 
-    --border: 217 33% 17%;
-    --input: 217 33% 17%;
-    --ring: 217 91% 60%;
+    --border: 215.2941 25.0000% 26.6667%;
+    --input: 215.2941 25.0000% 26.6667%;
+    --ring: 24.5815 94.9791% 53.1373%;
 
-    --sidebar-background: 222 47% 11%;
-    --sidebar-foreground: 210 40% 98%;
-    --sidebar-primary: 217 91% 60%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 217 33% 17%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 217 33% 17%;
-    --sidebar-ring: 217 91% 60%;
+    --sidebar-background: 222.2222 47.3684% 11.1765%;
+    --sidebar-foreground: 210.0000 40.0000% 98.0392%;
+    --sidebar-primary: 24.5815 94.9791% 53.1373%;
+    --sidebar-primary-foreground: 222.2222 47.3684% 11.1765%;
+    --sidebar-accent: 215.2941 25.0000% 26.6667%;
+    --sidebar-accent-foreground: 24.5815 94.9791% 53.1373%;
+    --sidebar-border: 215.2941 25.0000% 26.6667%;
+    --sidebar-ring: 24.5815 94.9791% 53.1373%;
+
+    --chart-1: 24.5815 94.9791% 53.1373%;
+    --chart-2: 217.2414 32.5843% 17.4510%;
+    --chart-3: 27.0157 95.9799% 60.9804%;
+    --chart-4: 215.2941 25.0000% 26.6667%;
+    --chart-5: 215.2941 19.3182% 34.5098%;
   }
 }
 
