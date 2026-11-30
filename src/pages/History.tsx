@@ -64,6 +64,8 @@ const HistoricoZenvia = () => {
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState("");
   const [buscaAtiva, setBuscaAtiva] = useState("");
+  const [empresas, setEmpresas] = useState<{ id: string; nome: string }[]>([]);
+  const [empresaAtiva, setEmpresaAtiva] = useState("");
   const [detalhes, setDetalhes] = useState<EnvioZenvia | null>(null);
   const [respostas, setRespostas] = useState<RespostasZenvia | null>(null);
   const [erroRespostas, setErroRespostas] = useState(false);
@@ -93,14 +95,14 @@ const HistoricoZenvia = () => {
     return () => controlador.abort();
   }, [chave, detalhes]);
 
-  const consultar = async (numeroPagina: number, termo = buscaAtiva) => {
+  const consultar = async (numeroPagina: number, termo = buscaAtiva, empresa = empresaAtiva) => {
     setCarregando(true);
     setErro("");
     try {
       const resposta = await fetch(`${API_URL}/zenvia/cobranca-manual/historico`, {
         method: "POST",
         headers: { "X-Zenvia-Preview-Key": chave.trim(), "Content-Type": "application/json" },
-        body: JSON.stringify({ pagina: numeroPagina, busca: termo }),
+        body: JSON.stringify({ pagina: numeroPagina, busca: termo, remetente: empresa }),
         cache: "no-store",
       });
       if (resposta.status === 401) {
@@ -108,6 +110,7 @@ const HistoricoZenvia = () => {
         setChave("");
         setBusca("");
         setBuscaAtiva("");
+        setEmpresaAtiva("");
         setErro("Chave de acesso inválida.");
         return;
       }
@@ -118,6 +121,8 @@ const HistoricoZenvia = () => {
       setTemProxima(dados.tem_proxima);
       setPagina(numeroPagina);
       setBuscaAtiva(termo);
+      setEmpresas(dados.empresas ?? []);
+      setEmpresaAtiva(empresa);
     } catch {
       setErro("Não foi possível consultar os envios da Zenvia. Tente novamente.");
     } finally {
@@ -161,6 +166,19 @@ const HistoricoZenvia = () => {
               event.preventDefault();
               void consultar(1, busca.trim());
             }}>
+              <div className="min-w-52 space-y-1">
+                <Label htmlFor="empresa-historico">Empresa remetente</Label>
+                <select
+                  id="empresa-historico"
+                  className="block h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  value={empresaAtiva}
+                  disabled={carregando}
+                  onChange={(event) => void consultar(1, busca.trim(), event.target.value)}
+                >
+                  <option value="">Todas as empresas</option>
+                  {empresas.map((empresa) => <option key={empresa.id} value={empresa.id}>{empresa.nome}</option>)}
+                </select>
+              </div>
               <div className="min-w-52 flex-1 space-y-1">
                 <Label htmlFor="buscar-envio-zenvia">Buscar mensagens</Label>
                 <Input
@@ -174,11 +192,11 @@ const HistoricoZenvia = () => {
               <Button type="submit" disabled={carregando}>
                 <Search className="mr-2 h-4 w-4" /> Buscar
               </Button>
-              {buscaAtiva && (
+              {(buscaAtiva || empresaAtiva) && (
                 <Button type="button" variant="ghost" disabled={carregando} onClick={() => {
                   setBusca("");
-                  void consultar(1, "");
-                }}>Limpar busca</Button>
+                  void consultar(1, "", "");
+                }}>Limpar filtros</Button>
               )}
               <Button type="button" variant="outline" disabled={carregando} onClick={() => consultar(1)}>
                 <RefreshCw className="mr-2 h-4 w-4" />
