@@ -15,7 +15,7 @@ from postgrest.exceptions import APIError
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 import requests
 
-from zenvia_piloto import RespostaZenvia, autorizar_previa, enviar_template, listar_clientes_cobranca
+from zenvia_piloto import RespostaZenvia, autorizar_previa, enviar_template, listar_clientes_cobranca, listar_clientes_inadimplencia
 
 router = APIRouter(prefix="/zenvia/cobranca-manual", tags=["Cobrança manual"])
 TABELA = "zenvia_envios_manuais"
@@ -46,9 +46,10 @@ class Destinatario(BaseModel):
 
 class Lote(BaseModel):
     id: UUID
-    centro_custo: int = Field(gt=0)
-    inicio: date
-    fim: date
+    origem: Literal["cobranca", "inadimplencia"] = "cobranca"
+    centro_custo: int | None = Field(default=None, gt=0)
+    inicio: date | None = None
+    fim: date | None = None
     apenas_vencidas: bool = False
     remetente: str = Field(min_length=1, max_length=200)
     modelo: str = Field(min_length=1, max_length=200)
@@ -171,11 +172,13 @@ def enviar(lote: Lote, chave_envio: SegredoEnvio = None):
 
     if supabase is None:
         raise HTTPException(503, "O registro de envios está indisponível.")
-    clientes = {
-        item["id"]: item for item in listar_clientes_cobranca(
-            lote.centro_custo, lote.inicio, lote.fim, lote.apenas_vencidas
-        )
-    }
+    if lote.origem == "inadimplencia":
+        atualizados = listar_clientes_inadimplencia()
+    else:
+        if lote.centro_custo is None or lote.inicio is None or lote.fim is None:
+            raise HTTPException(422, "Informe o centro de custo e o período da cobrança.")
+        atualizados = listar_clientes_cobranca(lote.centro_custo, lote.inicio, lote.fim, lote.apenas_vencidas)
+    clientes = {item["id"]: item for item in atualizados}
     dia = datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat()
     try:
         return {"resultados": [

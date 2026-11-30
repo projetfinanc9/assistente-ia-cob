@@ -1,7 +1,7 @@
 """Prévia de cobrança e teste interno da integração Zenvia."""
 
 import argparse
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from hmac import compare_digest
@@ -92,8 +92,32 @@ def clientes_cobranca(
 
 def listar_clientes_cobranca(centro_custo: int, inicio: date, fim: date, apenas_vencidas: bool) -> list[dict]:
     hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+    limite = min(fim, hoje - timedelta(days=1)) if apenas_vencidas else fim
+    return agrupar_clientes(consultar_parcelas(centro_custo, inicio, fim), inicio, limite)
+
+
+@router.get("/cobranca-manual/inadimplencia", dependencies=[Depends(autorizar_previa)])
+def clientes_inadimplencia(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return listar_clientes_inadimplencia()
+
+
+def listar_clientes_inadimplencia() -> list[dict]:
+    from sienge.sienge_inadimplencia import listar_parcelas_inadimplentes
+
+    try:
+        return agrupar_clientes(listar_parcelas_inadimplentes())
+    except requests.HTTPError as erro:
+        if erro.response is not None and erro.response.status_code in (401, 403):
+            raise HTTPException(502, "O usuário de API do Sienge precisa de acesso a Empresas e Títulos Inadimplentes.") from None
+        raise HTTPException(502, "O Sienge não concluiu a consulta de títulos inadimplentes.") from None
+    except (requests.RequestException, ValueError, AttributeError, TypeError):
+        raise HTTPException(502, "O Sienge não retornou uma lista válida de títulos inadimplentes.") from None
+
+
+def agrupar_clientes(parcelas: list[dict], inicio: date = date.min, fim: date = date.max) -> list[dict]:
     clientes = {}
-    for item in consultar_parcelas(centro_custo, inicio, fim):
+    for item in parcelas:
         cliente_id = item.get("clientId")
         titulo = item.get("billId")
         parcela = item.get("installmentId")
@@ -104,7 +128,7 @@ def listar_clientes_cobranca(centro_custo: int, inicio: date, fim: date, apenas_
             vencimento = date.fromisoformat(str(item.get("dueDate"))[:10])
         except ValueError:
             continue
-        if not inicio <= vencimento <= fim or (apenas_vencidas and vencimento >= hoje):
+        if not inicio <= vencimento <= fim:
             continue
         cliente = clientes.setdefault(str(cliente_id), {
             "id": str(cliente_id),
