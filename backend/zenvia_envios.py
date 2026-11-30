@@ -27,6 +27,11 @@ TABELA = "zenvia_envios_manuais"
 SegredoEnvio = Annotated[str | None, Header(alias="X-Zenvia-Send-Key")]
 IdSienge = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,19}$")]
 FUSO_COBRANCA = ZoneInfo("America/Sao_Paulo")
+VINCULOS_EMPREENDIMENTOS = {
+    53: ("Quinta das Flores", "559184095229"),
+    86: ("Quinta das Mangueiras", "559184165990"),
+    135: ("Quinta das Orquídeas", "559184295040"),
+}
 
 
 class Modelo(BaseModel):
@@ -100,6 +105,32 @@ def opcoes(response: Response):
         "remetentes": catalogo.remetentes if catalogo else [],
         "hoje": datetime.now(FUSO_COBRANCA).date(),
     }
+
+
+@router.get("/empreendimentos")
+def empreendimentos_cobranca(response: Response):
+    from supabase_client import supabase
+
+    response.headers["Cache-Control"] = "no-store"
+    if supabase is None:
+        raise HTTPException(503, "O cadastro de empreendimentos está indisponível.")
+    try:
+        registros = supabase.table("empreendimentos_cobranca").select(
+            "enterprise_id,company_id,enterprise_codes"
+        ).eq("ativo", True).in_("enterprise_id", list(VINCULOS_EMPREENDIMENTOS)).execute().data
+    except (APIError, HTTPError):
+        raise HTTPException(503, "Não foi possível carregar os empreendimentos cadastrados.") from None
+    opcoes = []
+    for registro in registros:
+        id_empreendimento = registro["enterprise_id"]
+        codigos = registro["enterprise_codes"]
+        empresa = registro["company_id"]
+        if not empresa or codigos != [id_empreendimento]:
+            continue
+        nome, remetente = VINCULOS_EMPREENDIMENTOS[id_empreendimento]
+        opcoes.append({"id": id_empreendimento, "nome": nome, "empresa": empresa,
+                       "centro_custo": codigos[0], "remetente": remetente})
+    return sorted(opcoes, key=lambda item: item["nome"])
 
 
 @router.get("/historico", dependencies=[Depends(autorizar_previa)])
