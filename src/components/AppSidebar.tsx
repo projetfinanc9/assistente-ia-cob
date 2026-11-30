@@ -29,7 +29,7 @@ export function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupLabel className="flex items-center gap-2 px-2">
             <MessageSquare className="h-5 w-5" />
-            {open && <span>Constru AI Connect</span>}
+            {open && <span className="font-semibold">Laca Financeiro</span>}
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
