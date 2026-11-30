@@ -1,203 +1,149 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Bell, CheckCircle, MessageCircle, Send } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Bell, TrendingUp, Clock, CheckCircle } from "lucide-react";
-import { useEffect, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 
-interface Stats {
-  totalEnvios: number;
-  enviadosSucesso: number;
-  taxaSucesso: number;
-}
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const numero = new Intl.NumberFormat("pt-BR");
+
+type Resumo = {
+  tentativas: number;
+  aceitas: number;
+  com_resposta: number;
+  avisos_aceitos: number;
+};
+
+const indicadores = [
+  { chave: "tentativas", titulo: "Tentativas registradas", detalhe: "Cobranças da integração atual", Icone: Bell },
+  { chave: "aceitas", titulo: "Aceitas pela Zenvia", detalhe: "Pedidos de envio aceitos pela API", Icone: CheckCircle },
+  { chave: "com_resposta", titulo: "Cobranças com resposta", detalhe: "Envios com pelo menos uma resposta do cliente", Icone: MessageCircle },
+  { chave: "avisos_aceitos", titulo: "Respostas automáticas aceitas", detalhe: "Avisos de retorno aceitos pela Zenvia", Icone: Send },
+] as const;
+
+const atalhos = [
+  { url: "/cobranca-config", titulo: "Abrir Cobrança", detalhe: "Selecionar clientes com parcelas em aberto" },
+  { url: "/inadimplencia", titulo: "Abrir Inadimplência", detalhe: "Consultar títulos classificados como inadimplentes" },
+  { url: "/history", titulo: "Ver Histórico", detalhe: "Consultar os envios e as respostas dos clientes" },
+];
 
 const Dashboard = () => {
-  const [stats, setStats] = useState<Stats>({
-    totalEnvios: 0,
-    enviadosSucesso: 0,
-    taxaSucesso: 0,
-  });
-  const [dataInicio, setDataInicio] = useState("");
-  const [dataFim, setDataFim] = useState("");
+  const [chave, setChave] = useState("");
+  const [inicio, setInicio] = useState("");
+  const [fim, setFim] = useState("");
+  const [resumo, setResumo] = useState<Resumo | null>(null);
+  const [carregando, setCarregando] = useState(false);
+  const [erro, setErro] = useState("");
 
-  useEffect(() => {
-    loadStats();
-  }, []);
-
-  const loadStats = async () => {
-    const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+  const consultar = async (dataInicial = inicio, dataFinal = fim) => {
+    if (dataInicial && dataFinal && dataInicial > dataFinal) {
+      setErro("A data inicial deve ser anterior ou igual à final.");
+      return;
+    }
+    setCarregando(true);
+    setErro("");
     try {
-      const params = new URLSearchParams();
-      if (dataInicio) params.append("data_inicio", dataInicio);
-      if (dataFim) params.append("data_fim", dataFim);
-      const qs = params.toString();
-      const response = await fetch(`${API_URL}/cobranca-historico${qs ? `?${qs}` : ""}`);
-      const data = await response.json();
-      const historico = data.historico || [];
-      
-      const total = historico.length;
-      const sucesso = historico.filter((h: any) => h.status === "enviado").length;
-
-      setStats({
-        totalEnvios: total,
-        enviadosSucesso: sucesso,
-        taxaSucesso: total > 0 ? Math.round((sucesso / total) * 100) : 0,
+      const parametros = new URLSearchParams();
+      if (dataInicial) parametros.set("inicio", dataInicial);
+      if (dataFinal) parametros.set("fim", dataFinal);
+      const resposta = await fetch(`${API_URL}/zenvia/cobranca-manual/dashboard?${parametros}`, {
+        headers: { "X-Zenvia-Preview-Key": chave.trim() },
+        cache: "no-store",
       });
-    } catch (error) {
-      console.error("Erro ao carregar estatísticas:", error);
+      if (resposta.status === 401) {
+        setResumo(null);
+        setChave("");
+        setErro("Chave de acesso inválida.");
+        return;
+      }
+      if (!resposta.ok) throw new Error();
+      setResumo(await resposta.json());
+    } catch {
+      setErro("Não foi possível consultar o resumo de cobranças. Tente novamente.");
+    } finally {
+      setCarregando(false);
     }
   };
 
-  const limpar = () => {
-    setDataInicio("");
-    setDataFim("");
-    setTimeout(loadStats, 0);
-  };
-
   return (
-    <div className="p-6 space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold mb-2">Dashboard</h1>
-        <p className="text-muted-foreground">
-          Visão geral das cobranças
-        </p>
-      </div>
+    <main className="space-y-6 p-6">
+      <header>
+        <h1 className="mb-2 text-3xl font-bold">Dashboard</h1>
+        <p className="text-muted-foreground">Cobranças manuais e de inadimplência pela Zenvia</p>
+      </header>
 
       <Card>
-        <CardContent className="pt-6">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="dash-inicio" className="text-xs">Data início</Label>
-              <Input id="dash-inicio" type="date" value={dataInicio} onChange={(e) => setDataInicio(e.target.value)} className="w-40" />
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="dash-fim" className="text-xs">Data fim</Label>
-              <Input id="dash-fim" type="date" value={dataFim} onChange={(e) => setDataFim(e.target.value)} className="w-40" />
-            </div>
-            <Button onClick={loadStats}>Aplicar</Button>
-            <Button variant="outline" onClick={limpar}>Limpar</Button>
-          </div>
+        <CardContent className="space-y-3 pt-6">
+          <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+            event.preventDefault();
+            void consultar();
+          }}>
+            {resumo ? (
+              <>
+                <div className="space-y-1">
+                  <Label htmlFor="dash-inicio">Data inicial do envio</Label>
+                  <Input id="dash-inicio" type="date" value={inicio} max={fim || undefined}
+                    onChange={(event) => setInicio(event.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="dash-fim">Data final do envio</Label>
+                  <Input id="dash-fim" type="date" value={fim} min={inicio || undefined}
+                    onChange={(event) => setFim(event.target.value)} />
+                </div>
+              </>
+            ) : (
+              <div className="space-y-1">
+                <Label htmlFor="dash-chave">Chave de acesso da cobrança</Label>
+                <Input id="dash-chave" type="password" autoComplete="current-password"
+                  value={chave} onChange={(event) => setChave(event.target.value)} required />
+              </div>
+            )}
+            <Button type="submit" disabled={carregando || !chave.trim()}>
+              {carregando ? "Consultando…" : resumo ? "Aplicar período" : "Consultar Dashboard"}
+            </Button>
+            {resumo && (
+              <Button type="button" variant="outline" disabled={carregando} onClick={() => {
+                setInicio("");
+                setFim("");
+                void consultar("", "");
+              }}>Limpar período</Button>
+            )}
+          </form>
+          {erro && <p role="alert" className="text-sm text-destructive">{erro}</p>}
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Total de Envios
-            </CardTitle>
-            <Bell className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{stats.totalEnvios}</div>
-            <p className="text-xs text-muted-foreground">
-              {stats.totalEnvios === 0
-                ? "Nenhum envio registrado ainda"
-                : "Total de cobranças enviadas"}
-            </p>
-          </CardContent>
-        </Card>
+      {resumo && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-busy={carregando}>
+          {indicadores.map(({ chave: indicador, titulo, detalhe, Icone }) => (
+            <Card key={indicador}>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">{titulo}</CardTitle>
+                <Icone className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{numero.format(resumo[indicador])}</div>
+                <p className="text-xs text-muted-foreground">{detalhe}</p>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
 
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Envios com Sucesso
-            </CardTitle>
-            <CheckCircle className="h-4 w-4 text-success" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{stats.enviadosSucesso}</div>
-            <p className="text-xs text-muted-foreground">
-              {stats.enviadosSucesso === 0
-                ? "Aguardando primeiros envios"
-                : "Mensagens entregues com sucesso"}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Taxa de Sucesso
-            </CardTitle>
-            <TrendingUp className="h-4 w-4 text-success" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {stats.totalEnvios > 0 ? `${stats.taxaSucesso}%` : "--"}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {stats.totalEnvios === 0
-                ? "Dados insuficientes"
-                : "Taxa de entrega de mensagens"}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Status do Sistema
-            </CardTitle>
-            <Clock className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-green-600">Ativo</div>
-            <p className="text-xs text-muted-foreground">
-              Sistema operacional
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="grid md:grid-cols-2 gap-6">
-        <Card>
-          <CardHeader>
-            <CardTitle>Atividade Recente</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-center py-8 text-muted-foreground">
-              <Bell className="h-12 w-12 mx-auto mb-4 opacity-50" />
-              <p>
-                {stats.totalEnvios === 0
-                  ? "Nenhum envio registrado ainda"
-                  : `${stats.totalEnvios} envios registrados`}
-              </p>
-              <p className="text-sm mt-2">
-                Consulte os clientes com parcelas em aberto na tela de Cobrança
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Ações Rápidas</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <Link
-              to="/cobranca-config"
-              className="block p-4 border rounded-lg hover:bg-muted transition"
-            >
-              <div className="font-medium">Abrir Cobrança</div>
-              <div className="text-sm text-muted-foreground">
-                Selecionar clientes com parcelas em aberto
-              </div>
+      <Card>
+        <CardHeader><CardTitle>Ações rápidas</CardTitle></CardHeader>
+        <CardContent className="grid gap-3 md:grid-cols-3">
+          {atalhos.map(({ url, titulo, detalhe }) => (
+            <Link key={url} to={url} className="block rounded-lg border p-4 transition hover:bg-muted">
+              <div className="font-medium">{titulo}</div>
+              <div className="text-sm text-muted-foreground">{detalhe}</div>
             </Link>
-            <a
-              href="/dashboard/history"
-              className="block p-4 border rounded-lg hover:bg-muted transition"
-            >
-              <div className="font-medium">Ver Histórico</div>
-              <div className="text-sm text-muted-foreground">
-                Consultar todos os envios de cobrança
-              </div>
-            </a>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+          ))}
+        </CardContent>
+      </Card>
+    </main>
   );
 };
 

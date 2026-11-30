@@ -13,6 +13,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from httpx import HTTPError
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 import requests
@@ -109,6 +110,42 @@ def historico(response: Response, pagina: Annotated[int, Query(ge=1)] = 1):
 @router.post("/historico", dependencies=[Depends(autorizar_previa)])
 def pesquisar_historico(filtros: BuscaHistorico, response: Response):
     return listar_historico(response, filtros.pagina, filtros.busca.strip(), filtros.remetente)
+
+
+@router.get("/dashboard", dependencies=[Depends(autorizar_previa)])
+def resumo_dashboard(response: Response, inicio: date | None = None, fim: date | None = None):
+    from supabase_client import supabase
+
+    response.headers["Cache-Control"] = "no-store"
+    if inicio and fim and inicio > fim:
+        raise HTTPException(422, "A data inicial deve ser anterior ou igual à final.")
+    if supabase is None or not os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
+        raise HTTPException(503, "O resumo de cobranças está indisponível.")
+
+    consultas = {
+        "tentativas": supabase.table(TABELA).select("lote_id", count="exact"),
+        "aceitas": supabase.table(TABELA).select("lote_id", count="exact").eq("status", "aceito"),
+        "com_resposta": supabase.table(TABELA).select(
+            "lote_id,zenvia_respostas_manuais!inner(id)", count="exact"
+        ).eq("status", "aceito").limit(1, foreign_table="zenvia_respostas_manuais"),
+        "avisos_aceitos": supabase.table(TABELA).select(
+            "lote_id", count="exact"
+        ).eq("status", "aceito").eq("aviso_status", "aceito"),
+    }
+    totais = {}
+    try:
+        for indicador, consulta in consultas.items():
+            if inicio:
+                consulta = consulta.gte("dia", inicio.isoformat())
+            if fim:
+                consulta = consulta.lte("dia", fim.isoformat())
+            total = consulta.limit(1).execute().count
+            if total is None:
+                raise HTTPException(503, "O banco não retornou os totais de cobranças.")
+            totais[indicador] = total
+    except (APIError, HTTPError):
+        raise HTTPException(503, "Não foi possível consultar o resumo de cobranças.") from None
+    return totais
 
 
 def listar_historico(response: Response, pagina: int, busca: str, remetente_id: str = ""):
