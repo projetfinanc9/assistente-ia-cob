@@ -31,13 +31,11 @@ const atalhos = [
 
 const Dashboard = () => {
   const [chave, setChave] = useState("");
-  const [inicio, setInicio] = useState("");
-  const [fim, setFim] = useState("");
   const [resumo, setResumo] = useState<Resumo | null>(null);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
 
-  const consultar = async (dataInicial = inicio, dataFinal = fim) => {
+  const consultar = async (dataInicial = "", dataFinal = "") => {
     if (dataInicial && dataFinal && dataInicial > dataFinal) {
       setErro("A data inicial deve ser anterior ou igual à final.");
       return;
@@ -78,19 +76,18 @@ const Dashboard = () => {
         <CardContent className="space-y-3 pt-6">
           <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
             event.preventDefault();
-            void consultar();
+            const dados = new FormData(event.currentTarget);
+            void consultar(String(dados.get("inicio") ?? ""), String(dados.get("fim") ?? ""));
           }}>
             {resumo ? (
               <>
                 <div className="space-y-1">
                   <Label htmlFor="dash-inicio">Data inicial do envio</Label>
-                  <Input id="dash-inicio" type="date" value={inicio} max={fim || undefined}
-                    onChange={(event) => setInicio(event.target.value)} />
+                  <Input id="dash-inicio" name="inicio" type="date" />
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="dash-fim">Data final do envio</Label>
-                  <Input id="dash-fim" type="date" value={fim} min={inicio || undefined}
-                    onChange={(event) => setFim(event.target.value)} />
+                  <Input id="dash-fim" name="fim" type="date" />
                 </div>
               </>
             ) : (
@@ -104,10 +101,8 @@ const Dashboard = () => {
               {carregando ? "Consultando…" : resumo ? "Aplicar período" : "Consultar Dashboard"}
             </Button>
             {resumo && (
-              <Button type="button" variant="outline" disabled={carregando} onClick={() => {
-                setInicio("");
-                setFim("");
-                void consultar("", "");
+              <Button type="reset" variant="outline" disabled={carregando} onClick={() => {
+                void consultar();
               }}>Limpar período</Button>
             )}
           </form>
