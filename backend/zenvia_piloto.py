@@ -112,9 +112,13 @@ def listar_clientes_inadimplencia(empresa: int | None = None, centro_custo: int 
     try:
         return agrupar_clientes(listar_parcelas_inadimplentes(empresa, centro_custo))
     except requests.HTTPError as erro:
-        if erro.response is not None and erro.response.status_code in (401, 403):
+        status = erro.response.status_code if erro.response is not None else None
+        if status in (401, 403):
             raise HTTPException(502, "O usuário de API do Sienge precisa de acesso a Empresas e Títulos Inadimplentes.") from None
-        raise HTTPException(502, "O Sienge não concluiu a consulta de títulos inadimplentes.") from None
+        if status == 429:
+            raise HTTPException(502, "O Sienge atingiu o limite de consultas (HTTP 429).") from None
+        detalhe = f" (HTTP {status})" if status is not None else ""
+        raise HTTPException(502, f"O Sienge não concluiu a consulta de títulos inadimplentes{detalhe}.") from None
     except (requests.RequestException, ValueError, AttributeError, TypeError):
         raise HTTPException(502, "O Sienge não retornou uma lista válida de títulos inadimplentes.") from None
 
