@@ -1,5 +1,6 @@
-import { Home, Settings, History, MessageSquare, Bell, CircleAlert } from "lucide-react";
+import { Home, Settings, History, Bell, CircleAlert } from "lucide-react";
 import { NavLink } from "react-router-dom";
+import { LacaLogo } from "@/components/LacaLogo";
 import {
   Sidebar,
   SidebarContent,
@@ -28,7 +29,7 @@ export function AppSidebar() {
       <SidebarContent>
         <SidebarGroup>
           <SidebarGroupLabel className="flex items-center gap-2 px-2">
-            <MessageSquare className="h-5 w-5" />
+            <LacaLogo className="h-6 w-6" />
             {open && <span className="font-semibold">Laca Financeiro</span>}
           </SidebarGroupLabel>
           <SidebarGroupContent>
