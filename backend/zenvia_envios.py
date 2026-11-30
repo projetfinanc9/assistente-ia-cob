@@ -8,7 +8,7 @@ import json
 import os
 import re
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -67,6 +67,11 @@ class Lote(BaseModel):
     clientes: list[Destinatario] = Field(min_length=1, max_length=5)
 
 
+class BuscaHistorico(BaseModel):
+    pagina: int = Field(default=1, ge=1)
+    busca: str = Field(default="", max_length=120)
+
+
 def ler_catalogo() -> Catalogo | None:
     valor = os.getenv("ZENVIA_CATALOGO_WHATSAPP")
     if not valor:
@@ -93,6 +98,15 @@ def opcoes(response: Response):
 
 @router.get("/historico", dependencies=[Depends(autorizar_previa)])
 def historico(response: Response, pagina: Annotated[int, Query(ge=1)] = 1):
+    return listar_historico(response, pagina, "")
+
+
+@router.post("/historico", dependencies=[Depends(autorizar_previa)])
+def pesquisar_historico(filtros: BuscaHistorico, response: Response):
+    return listar_historico(response, filtros.pagina, filtros.busca.strip())
+
+
+def listar_historico(response: Response, pagina: int, busca: str):
     from supabase_client import supabase
 
     response.headers["Cache-Control"] = "no-store"
@@ -102,9 +116,17 @@ def historico(response: Response, pagina: Annotated[int, Query(ge=1)] = 1):
     tamanho = 25
     inicio = (pagina - 1) * tamanho
     try:
-        registros = supabase.table(TABELA).select(
-            "lote_id,cliente_id,remetente,modelo,status,mensagem_id,detalhe,criado_em"
-        ).order("criado_em", desc=True).order("lote_id").order("cliente_id").range(
+        consulta = supabase.table(TABELA).select(
+            "lote_id,cliente_id,remetente,modelo,status,mensagem_id,criado_em,dados_mensagem"
+        ).eq("status", "aceito")
+        if busca:
+            # A lista lógica do PostgREST exige aspas e escape dos caracteres reservados.
+            literal = re.sub(r"[\\%_*]", lambda sinal: "\\" + sinal[0], busca)
+            literal = literal.replace("\\", "\\\\").replace('"', '\\"')
+            colunas = ("cliente_id", "dados_mensagem->>cliente", "dados_mensagem->>telefone",
+                       "dados_mensagem->>texto", "dados_mensagem->>modelo")
+            consulta = consulta.or_(",".join(f'{coluna}.ilike."%{literal}%"' for coluna in colunas))
+        registros = consulta.order("criado_em", desc=True).order("lote_id").order("cliente_id").range(
             inicio, inicio + tamanho
         ).execute().data
     except (APIError, requests.RequestException):
@@ -120,7 +142,8 @@ def historico(response: Response, pagina: Annotated[int, Query(ge=1)] = 1):
         for modelo in remetente.modelos
     }
     for registro in registros[:tamanho]:
-        registro["modelo_nome"] = nomes.get((registro["remetente"], registro["modelo"]))
+        dados = registro.get("dados_mensagem") or {}
+        registro["modelo_nome"] = dados.get("modelo") or nomes.get((registro["remetente"], registro["modelo"]))
 
     return {"historico": registros[:tamanho], "tem_proxima": len(registros) > tamanho}
 
@@ -152,6 +175,24 @@ def campos_modelo(modelo: Modelo, cliente: dict) -> dict[str, str]:
         "vencimento": date.fromisoformat(cliente["parcelas"][0]["vencimento"]).strftime("%d/%m/%Y"),
     }
     return {campo: valores[origem] for campo, origem in modelo.campos.items()}
+
+
+def consultar_texto_template(token: str, modelo_id: str) -> str | None:
+    try:
+        resposta = requests.get(
+            f"https://api.zenvia.com/v2/templates/{quote(modelo_id, safe='')}",
+            headers={"X-API-TOKEN": token},
+            timeout=3,
+            allow_redirects=False,
+        )
+        if resposta.status_code != 200:
+            return None
+        componentes = resposta.json().get("components") or {}
+        textos = [componentes.get(campo, {}).get("text") for campo in ("header", "body", "footer")
+                  if isinstance(componentes.get(campo), dict)]
+        return "\n\n".join(texto for texto in textos if isinstance(texto, str) and texto) or None
+    except (requests.RequestException, ValueError, AttributeError):
+        return None
 
 
 def resposta_cliente(id_cliente: str, status: str, detalhe: str | None = None) -> dict:
@@ -248,7 +289,8 @@ def validar_boletos(lote: Lote, response: Response):
     return {"resultados": resultados}
 
 
-def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, modelo: Modelo, token: str, dia: str):
+def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, modelo: Modelo, token: str, dia: str,
+                   texto_template: str | None = None):
     id_cliente = destino.id
     registro = {
         "lote_id": str(lote.id), "cliente_id": id_cliente, "remetente": lote.remetente,
@@ -281,6 +323,15 @@ def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, 
         registro["versao"] = sha256(f'boleto:{parcela["titulo"]}:{parcela["parcela"]}'.encode()).hexdigest()
 
     campos = campos_modelo(modelo, cliente)
+    registro["dados_mensagem"] = {
+        "cliente": cliente["nome"],
+        "telefone": telefone,
+        "modelo": modelo.nome,
+        "texto": re.sub(r"\{\{\s*([^{}]+?)\s*\}\}", lambda campo: campos.get(campo[1], campo[0]), texto_template)
+        if texto_template else None,
+        "campos": campos.copy(),
+        "anexo": destino.boleto.model_dump() if link is not None and destino.boleto else None,
+    }
     if link is not None:
         campos["documentUrl"] = link
 
@@ -323,9 +374,10 @@ def enviar(lote: Lote, chave_envio: SegredoEnvio = None):
         raise HTTPException(503, "O registro de envios está indisponível.")
     clientes = consultar_clientes_do_lote(lote)
     dia = datetime.now(FUSO_COBRANCA).date().isoformat()
+    texto_template = consultar_texto_template(token, modelo.id)
     try:
         return {"resultados": [
-            enviar_cliente(supabase, lote, destino, clientes.get(destino.id), modelo, token, dia)
+            enviar_cliente(supabase, lote, destino, clientes.get(destino.id), modelo, token, dia, texto_template)
             for destino in lote.clientes
         ]}
     except (APIError, requests.RequestException):
