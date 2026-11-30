@@ -73,6 +73,7 @@ class Lote(BaseModel):
 class BuscaHistorico(BaseModel):
     pagina: int = Field(default=1, ge=1)
     busca: str = Field(default="", max_length=120)
+    remetente: str = Field(default="", max_length=200)
 
 
 def ler_catalogo() -> Catalogo | None:
@@ -107,10 +108,10 @@ def historico(response: Response, pagina: Annotated[int, Query(ge=1)] = 1):
 
 @router.post("/historico", dependencies=[Depends(autorizar_previa)])
 def pesquisar_historico(filtros: BuscaHistorico, response: Response):
-    return listar_historico(response, filtros.pagina, filtros.busca.strip())
+    return listar_historico(response, filtros.pagina, filtros.busca.strip(), filtros.remetente)
 
 
-def listar_historico(response: Response, pagina: int, busca: str):
+def listar_historico(response: Response, pagina: int, busca: str, remetente_id: str = ""):
     from supabase_client import supabase
 
     response.headers["Cache-Control"] = "no-store"
@@ -126,6 +127,8 @@ def listar_historico(response: Response, pagina: int, busca: str):
         ).eq("status", "aceito").limit(1, foreign_table="ultimas_respostas")
         # A ordem do relacionamento é independente da ordem da lista de envios.
         consulta.params = consulta.params.set("ultimas_respostas.order", "recebido_em.desc,id.desc")
+        if remetente_id:
+            consulta = consulta.eq("remetente", remetente_id)
         if busca:
             # A lista lógica do PostgREST exige aspas e escape dos caracteres reservados.
             literal = re.sub(r"[\\%_*]", lambda sinal: "\\" + sinal[0], busca)
@@ -152,7 +155,11 @@ def listar_historico(response: Response, pagina: int, busca: str):
         dados = registro.get("dados_mensagem") or {}
         registro["modelo_nome"] = dados.get("modelo") or nomes.get((registro["remetente"], registro["modelo"]))
 
-    return {"historico": registros[:tamanho], "tem_proxima": len(registros) > tamanho}
+    return {
+        "historico": registros[:tamanho],
+        "tem_proxima": len(registros) > tamanho,
+        "empresas": [{"id": item.id, "nome": item.nome} for item in (catalogo.remetentes if catalogo else [])],
+    }
 
 
 def telefone_sienge(cliente_id: str) -> str | None:
