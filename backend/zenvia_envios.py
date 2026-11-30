@@ -18,8 +18,10 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError
 import requests
 
 from zenvia_piloto import RespostaZenvia, autorizar_previa, enviar_template, listar_clientes_cobranca, listar_clientes_inadimplencia
+from zenvia_respostas import router as respostas_router, webhook_configurado
 
 router = APIRouter(prefix="/zenvia/cobranca-manual", tags=["Cobrança manual"])
+router.include_router(respostas_router)
 TABELA = "zenvia_envios_manuais"
 SegredoEnvio = Annotated[str | None, Header(alias="X-Zenvia-Send-Key")]
 IdSienge = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,19}$")]
@@ -65,6 +67,7 @@ class Lote(BaseModel):
     remetente: str = Field(min_length=1, max_length=200)
     modelo: str = Field(min_length=1, max_length=200)
     clientes: list[Destinatario] = Field(min_length=1, max_length=5)
+    resposta_automatica: str | None = Field(default=None, min_length=1, max_length=1000)
 
 
 class BuscaHistorico(BaseModel):
@@ -91,6 +94,7 @@ def opcoes(response: Response):
     )))
     return {
         "habilitado": habilitado,
+        "resposta_automatica": webhook_configurado(),
         "remetentes": catalogo.remetentes if catalogo else [],
         "hoje": datetime.now(FUSO_COBRANCA).date(),
     }
@@ -296,6 +300,8 @@ def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, 
         "lote_id": str(lote.id), "cliente_id": id_cliente, "remetente": lote.remetente,
         "modelo": modelo.id, "versao": destino.versao, "dia": dia, "status": "processando",
     }
+    if lote.resposta_automatica is not None:
+        registro["resposta_automatica"] = lote.resposta_automatica.strip()
     def buscar_registro():
         return db.table(TABELA).select("status,detalhe").eq(
             "lote_id", str(lote.id)
@@ -366,6 +372,11 @@ def enviar(lote: Lote, chave_envio: SegredoEnvio = None):
         raise HTTPException(503, "O envio pela Zenvia ainda não foi configurado.")
     if not chave_envio or not compare_digest(chave_envio.encode(), esperada.encode()):
         raise HTTPException(401, "Chave de envio inválida.")
+    if lote.resposta_automatica is not None:
+        if not lote.resposta_automatica.strip():
+            raise HTTPException(422, "Escreva o texto da resposta automática.")
+        if not webhook_configurado():
+            raise HTTPException(503, "A resposta automática da Zenvia está indisponível.")
     modelo = selecionar_modelo(lote, catalogo)
 
     from supabase_client import supabase
