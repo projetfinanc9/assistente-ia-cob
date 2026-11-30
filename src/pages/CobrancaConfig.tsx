@@ -13,10 +13,10 @@ type Cliente = { id: string; nome: string; saldo: string; parcelas: Parcela[]; v
 type Modelo = { id: string; nome: string };
 type Opcoes = { habilitado: boolean; remetentes: { id: string; nome: string; modelos: Modelo[] }[] };
 type Resultado = { id: string; status: string; detalhe: string | null };
-type Consulta = { chave: string } & (
-  { origem: "inadimplencia" } |
-  { origem: "cobranca"; centro_custo: number; inicio: string; fim: string; apenas_vencidas: boolean }
-);
+type FiltrosConsulta =
+  { origem: "inadimplencia"; empresa?: number; centro_custo?: number } |
+  { origem: "cobranca"; centro_custo: number; inicio: string; fim: string; apenas_vencidas: boolean };
+type Consulta = { chave: string } & FiltrosConsulta;
 const statusEnvio: Record<string, string> = {
   aceito: "Aceito pela Zenvia", recusado: "Recusado", ignorado: "Não enviado",
   incerto: "Aguardando conferência", processando: "Registrado para conferência",
@@ -35,6 +35,8 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const [erro, setErro] = useState("");
   const [revisar, setRevisar] = useState(false);
   const [consulta, setConsulta] = useState<Consulta | null>(null);
+  const [chaveConsulta, setChaveConsulta] = useState("");
+  const [filtrosPendentes, setFiltrosPendentes] = useState<FiltrosConsulta | null>(null);
   const [opcoes, setOpcoes] = useState<Opcoes | null>(null);
   const [remetente, setRemetente] = useState("");
   const [modelo, setModelo] = useState("");
@@ -68,16 +70,42 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   async function consultar(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const campos = new FormData(event.currentTarget);
-    const chave = String(campos.get("chave"));
-    const selecionada: Consulta = inadimplencia ? { origem: "inadimplencia", chave } : {
+    const chave = inadimplencia ? chaveConsulta : String(campos.get("chave"));
+    const empresa = String(campos.get("empresa") ?? "");
+    const centro = String(campos.get("centro_custo") ?? "");
+    const filtros: FiltrosConsulta = inadimplencia ? {
+      origem: "inadimplencia",
+      empresa: empresa ? Number(empresa) : undefined,
+      centro_custo: centro ? Number(centro) : undefined,
+    } : {
       origem: "cobranca",
-      chave,
       centro_custo: Number(campos.get("centro_custo")),
       inicio: String(campos.get("inicio")),
       fim: String(campos.get("fim")),
       apenas_vencidas: campos.has("apenas_vencidas"),
     };
-    const caminho = selecionada.origem === "inadimplencia" ? "inadimplencia" : `clientes?${new URLSearchParams({
+    if (!chave && inadimplencia) {
+      setFiltrosPendentes(filtros);
+      return;
+    }
+    await executarConsulta({ ...filtros, chave });
+  }
+
+  async function liberarConsulta(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!filtrosPendentes) return;
+    const chave = String(new FormData(event.currentTarget).get("chave"));
+    setFiltrosPendentes(null);
+    await executarConsulta({ ...filtrosPendentes, chave });
+  }
+
+  async function executarConsulta(selecionada: Consulta) {
+    const filtrosInadimplencia = new URLSearchParams();
+    if (selecionada.origem === "inadimplencia") {
+      if (selecionada.empresa) filtrosInadimplencia.set("empresa", String(selecionada.empresa));
+      if (selecionada.centro_custo) filtrosInadimplencia.set("centro_custo", String(selecionada.centro_custo));
+    }
+    const caminho = selecionada.origem === "inadimplencia" ? `inadimplencia?${filtrosInadimplencia}` : `clientes?${new URLSearchParams({
       centro_custo: String(selecionada.centro_custo),
       inicio: selecionada.inicio,
       fim: selecionada.fim,
@@ -98,6 +126,10 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         headers,
         cache: "no-store",
       });
+      if (selecionada.origem === "inadimplencia") {
+        if (resposta.status === 401) setChaveConsulta("");
+        else if (resposta.ok || resposta.status === 502) setChaveConsulta(selecionada.chave);
+      }
       if (!resposta.ok) {
         const dados = await resposta.json();
         setErro(typeof dados.detail === "string" ? dados.detail : "Confira os filtros da consulta.");
@@ -173,7 +205,18 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         <CardContent>
           <form onSubmit={consultar} className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {!inadimplencia && (
+              {inadimplencia ? (
+                <>
+                  <div className="space-y-1">
+                    <Label htmlFor="empresa">Empresa</Label>
+                    <Input id="empresa" name="empresa" type="number" min="1" placeholder="Todas" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="centro-inadimplencia">Centro de custo</Label>
+                    <Input id="centro-inadimplencia" name="centro_custo" type="number" min="1" placeholder="Todos" />
+                  </div>
+                </>
+              ) : (
                 <>
                   <div className="space-y-1">
                     <Label htmlFor="centro">ID do centro de custo</Label>
@@ -189,10 +232,12 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                   </div>
                 </>
               )}
-              <div className="space-y-1">
-                <Label htmlFor="chave">Chave de acesso</Label>
-                <Input id="chave" name="chave" type="password" autoComplete="off" required />
-              </div>
+              {!inadimplencia && (
+                <div className="space-y-1">
+                  <Label htmlFor="chave">Chave de acesso</Label>
+                  <Input id="chave" name="chave" type="password" autoComplete="off" required />
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-4">
               {!inadimplencia && (
@@ -279,6 +324,20 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
           </CardContent>
         </Card>
       )}
+
+      <Dialog open={filtrosPendentes !== null} onOpenChange={(aberto) => { if (!aberto) setFiltrosPendentes(null); }}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Liberar consulta</DialogTitle>
+            <DialogDescription>Informe a chave uma vez enquanto esta página estiver aberta.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={liberarConsulta} className="space-y-3">
+            <Label htmlFor="chave-inadimplencia">Chave de acesso</Label>
+            <Input id="chave-inadimplencia" name="chave" type="password" autoComplete="off" required />
+            <Button type="submit">Consultar</Button>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={revisar} onOpenChange={(aberto) => { if (!enviando) setRevisar(aberto); }}>
         <DialogContent className="max-h-[85vh] overflow-auto sm:max-w-xl">

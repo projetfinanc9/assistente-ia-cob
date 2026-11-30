@@ -48,7 +48,7 @@ def valor_corrigido(valor: object) -> Decimal:
     raise ValueError("O Sienge retornou um valor corrigido em formato inesperado")
 
 
-def listar_parcelas_empresa(empresa: int) -> list[dict]:
+def listar_parcelas_empresa(empresa: int, centro_custo: int | None = None) -> list[dict]:
     url = BASE_URL.replace("/api/v1", "/api/bulk-data/v1")
     titulos, _ = ler_lista(f"{url}/defaulters-receivable-bills", {
         "companyId": empresa,
@@ -64,6 +64,8 @@ def listar_parcelas_empresa(empresa: int) -> list[dict]:
     }, "data")
     parcelas = []
     for titulo in titulos:
+        if centro_custo is not None and centro_custo not in (titulo.get("costCentersId") or []):
+            continue
         for parcela in titulo.get("defaulterInstallments") or []:
             if not parcela.get("installmentId") or not titulo.get("receivableBillId") or not titulo.get("clientId"):
                 raise ValueError("O Sienge retornou uma parcela sem identificação")
@@ -79,7 +81,10 @@ def listar_parcelas_empresa(empresa: int) -> list[dict]:
     return parcelas
 
 
-def listar_parcelas_inadimplentes() -> list[dict]:
+def listar_parcelas_inadimplentes(empresa: int | None = None, centro_custo: int | None = None) -> list[dict]:
+    if empresa is not None:
+        return listar_parcelas_empresa(empresa, centro_custo)
     empresas = listar_empresas()
     with ThreadPoolExecutor(max_workers=4) as executor:
-        return [parcela for lote in executor.map(listar_parcelas_empresa, empresas) for parcela in lote]
+        lotes = executor.map(listar_parcelas_empresa, empresas, [centro_custo] * len(empresas))
+        return [parcela for lote in lotes for parcela in lote]

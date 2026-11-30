@@ -47,6 +47,7 @@ class Destinatario(BaseModel):
 class Lote(BaseModel):
     id: UUID
     origem: Literal["cobranca", "inadimplencia"] = "cobranca"
+    empresa: int | None = Field(default=None, gt=0)
     centro_custo: int | None = Field(default=None, gt=0)
     inicio: date | None = None
     fim: date | None = None
@@ -173,7 +174,7 @@ def enviar(lote: Lote, chave_envio: SegredoEnvio = None):
     if supabase is None:
         raise HTTPException(503, "O registro de envios está indisponível.")
     if lote.origem == "inadimplencia":
-        atualizados = listar_clientes_inadimplencia()
+        atualizados = listar_clientes_inadimplencia(lote.empresa, lote.centro_custo)
     else:
         if lote.centro_custo is None or lote.inicio is None or lote.fim is None:
             raise HTTPException(422, "Informe o centro de custo e o período da cobrança.")

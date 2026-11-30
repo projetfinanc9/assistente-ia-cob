@@ -97,16 +97,20 @@ def listar_clientes_cobranca(centro_custo: int, inicio: date, fim: date, apenas_
 
 
 @router.get("/cobranca-manual/inadimplencia", dependencies=[Depends(autorizar_previa)])
-def clientes_inadimplencia(response: Response):
+def clientes_inadimplencia(
+    response: Response,
+    empresa: Annotated[int | None, Query(gt=0)] = None,
+    centro_custo: Annotated[int | None, Query(gt=0)] = None,
+):
     response.headers["Cache-Control"] = "no-store"
-    return listar_clientes_inadimplencia()
+    return listar_clientes_inadimplencia(empresa, centro_custo)
 
 
-def listar_clientes_inadimplencia() -> list[dict]:
+def listar_clientes_inadimplencia(empresa: int | None = None, centro_custo: int | None = None) -> list[dict]:
     from sienge.sienge_inadimplencia import listar_parcelas_inadimplentes
 
     try:
-        return agrupar_clientes(listar_parcelas_inadimplentes())
+        return agrupar_clientes(listar_parcelas_inadimplentes(empresa, centro_custo))
     except requests.HTTPError as erro:
         if erro.response is not None and erro.response.status_code in (401, 403):
             raise HTTPException(502, "O usuário de API do Sienge precisa de acesso a Empresas e Títulos Inadimplentes.") from None
