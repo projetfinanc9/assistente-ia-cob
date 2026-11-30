@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ClipboardList, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 type Parcela = { titulo: string; parcela: string; vencimento: string; saldo: string };
 type Cliente = { id: string; nome: string; saldo: string; parcelas: Parcela[]; versao: string };
 type Modelo = { id: string; nome: string; boleto_dias?: number | null };
+type Empreendimento = { id: number; nome: string; empresa: number; centro_custo: number; remetente: string };
 type Opcoes = {
   habilitado: boolean;
   hoje?: string;
@@ -35,6 +36,10 @@ const chaveParcela = (item: Parcela) => `${item.titulo}/${item.parcela}`;
 const avisoPadrao = "Agradecemos a sua mensagem. Este número é usado para avisos de cobrança. Para dúvidas ou segunda via de boleto, entre em contato com o Financeiro.";
 
 export default function CobrancaConfig({ inadimplencia = false }: { inadimplencia?: boolean }) {
+  const [empreendimentos, setEmpreendimentos] = useState<Empreendimento[]>([]);
+  const [empreendimentoId, setEmpreendimentoId] = useState("");
+  const [empresaSienge, setEmpresaSienge] = useState("");
+  const [centroSienge, setCentroSienge] = useState("");
   const [clientes, setClientes] = useState<Cliente[] | null>(null);
   const [selecionados, setSelecionados] = useState(new Set<string>());
   const [busca, setBusca] = useState("");
@@ -76,6 +81,37 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const todosVisiveis = visiveis.length > 0 && visiveis.every(({ id }) => selecionados.has(id));
   const boletosProntos = boletosValidados.length === selecao.length &&
     boletosValidados.every(item => item.status === "disponivel");
+
+  useEffect(() => {
+    const controle = new AbortController();
+    fetch(`${apiUrl}/zenvia/cobranca-manual/empreendimentos`, { signal: controle.signal }).then(async (resposta) => {
+      if (resposta.ok) setEmpreendimentos(await resposta.json());
+    }).catch(() => {
+      // Os campos de empresa e centro de custo permitem a consulta manual.
+    });
+    return () => controle.abort();
+  }, []);
+
+  function preencherEmpreendimento(id: string) {
+    const escolhido = empreendimentos.find(item => String(item.id) === id);
+    setEmpreendimentoId(id);
+    setEmpresaSienge(escolhido ? String(escolhido.empresa) : "");
+    setCentroSienge(escolhido ? String(escolhido.centro_custo) : "");
+    setClientes(null);
+    setConsulta(null);
+    setErro("");
+  }
+
+  function editarCodigo(campo: "empresa" | "centro", valor: string) {
+    if (campo === "empresa") setEmpresaSienge(valor);
+    else setCentroSienge(valor);
+    if (empreendimentoId) {
+      setEmpreendimentoId("");
+      setClientes(null);
+      setConsulta(null);
+      setErro("");
+    }
+  }
 
   function parcelasElegiveis(cliente: Cliente) {
     return cliente.parcelas.filter(item => item.vencimento === vencimentoBoleto);
@@ -175,7 +211,16 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
       setClientes(await resposta.json());
       setConsulta(selecionada);
       const catalogo = await fetch(`${apiUrl}/zenvia/cobranca-manual/opcoes`, { headers, cache: "no-store" });
-      if (catalogo.ok) setOpcoes(await catalogo.json());
+      if (catalogo.ok) {
+        const dados: Opcoes = await catalogo.json();
+        setOpcoes(dados);
+        const escolhido = empreendimentos.find(item => String(item.id) === empreendimentoId
+          && item.centro_custo === selecionada.centro_custo
+          && (selecionada.origem === "cobranca" || item.empresa === selecionada.empresa));
+        if (escolhido && dados.remetentes.some(item => item.id === escolhido.remetente)) {
+          setRemetente(escolhido.remetente);
+        }
+      }
     } catch {
       setErro("Não foi possível concluir a consulta.");
     } finally {
@@ -287,22 +332,34 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         <CardContent>
           <form onSubmit={consultar} className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="space-y-1">
+                <Label htmlFor="empreendimento-cobranca">Empreendimento</Label>
+                <select id="empreendimento-cobranca" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  value={empreendimentoId} disabled={carregando || !empreendimentos.length}
+                  onChange={(event) => preencherEmpreendimento(event.target.value)}>
+                  <option value="">Informar códigos manualmente</option>
+                  {empreendimentos.map(item => <option key={item.id} value={item.id}>{item.nome}</option>)}
+                </select>
+              </div>
               {inadimplencia ? (
                 <>
                   <div className="space-y-1">
                     <Label htmlFor="empresa">Empresa</Label>
-                    <Input id="empresa" name="empresa" type="number" min="1" placeholder="Todas" />
+                    <Input id="empresa" name="empresa" type="number" min="1" placeholder="Todas" value={empresaSienge}
+                      disabled={carregando} onChange={(event) => editarCodigo("empresa", event.target.value)} />
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="centro-inadimplencia">Centro de custo</Label>
-                    <Input id="centro-inadimplencia" name="centro_custo" type="number" min="1" placeholder="Todos" />
+                    <Input id="centro-inadimplencia" name="centro_custo" type="number" min="1" placeholder="Todos" value={centroSienge}
+                      disabled={carregando} onChange={(event) => editarCodigo("centro", event.target.value)} />
                   </div>
                 </>
               ) : (
                 <>
                   <div className="space-y-1">
                     <Label htmlFor="centro">ID do centro de custo</Label>
-                    <Input id="centro" name="centro_custo" type="number" min="1" required />
+                    <Input id="centro" name="centro_custo" type="number" min="1" required value={centroSienge}
+                      disabled={carregando} onChange={(event) => editarCodigo("centro", event.target.value)} />
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="inicio">Vencimento de</Label>
