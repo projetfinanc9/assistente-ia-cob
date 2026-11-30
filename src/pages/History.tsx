@@ -10,9 +10,10 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { RefreshCw } from "lucide-react";
+import { Paperclip, RefreshCw, Search } from "lucide-react";
 import { useState } from "react";
 import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
@@ -22,18 +23,16 @@ interface EnvioZenvia {
   remetente: string;
   modelo: string;
   modelo_nome: string | null;
-  status: "processando" | "aceito" | "recusado" | "incerto";
   mensagem_id: string | null;
-  detalhe: string | null;
   criado_em: string;
+  dados_mensagem?: {
+    cliente: string;
+    telefone: string;
+    texto: string | null;
+    campos: Record<string, string>;
+    anexo: { titulo: string; parcela: string } | null;
+  } | null;
 }
-
-const statusZenvia = {
-  processando: "Processando",
-  aceito: "Aceito pela Zenvia",
-  recusado: "Recusado pela Zenvia",
-  incerto: "Envio sem confirmação",
-};
 
 const horarioEnvio = new Intl.DateTimeFormat("pt-BR", {
   dateStyle: "short",
@@ -48,18 +47,25 @@ const HistoricoZenvia = () => {
   const [temProxima, setTemProxima] = useState(false);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
+  const [busca, setBusca] = useState("");
+  const [buscaAtiva, setBuscaAtiva] = useState("");
+  const [detalhes, setDetalhes] = useState<EnvioZenvia | null>(null);
 
-  const consultar = async (numeroPagina: number) => {
+  const consultar = async (numeroPagina: number, termo = buscaAtiva) => {
     setCarregando(true);
     setErro("");
     try {
-      const resposta = await fetch(`${API_URL}/zenvia/cobranca-manual/historico?pagina=${numeroPagina}`, {
-        headers: { "X-Zenvia-Preview-Key": chave.trim() },
+      const resposta = await fetch(`${API_URL}/zenvia/cobranca-manual/historico`, {
+        method: "POST",
+        headers: { "X-Zenvia-Preview-Key": chave.trim(), "Content-Type": "application/json" },
+        body: JSON.stringify({ pagina: numeroPagina, busca: termo }),
         cache: "no-store",
       });
       if (resposta.status === 401) {
         setEnvios(null);
         setChave("");
+        setBusca("");
+        setBuscaAtiva("");
         setErro("Chave de acesso inválida.");
         return;
       }
@@ -69,6 +75,7 @@ const HistoricoZenvia = () => {
       setEnvios(dados.historico);
       setTemProxima(dados.tem_proxima);
       setPagina(numeroPagina);
+      setBuscaAtiva(termo);
     } catch {
       setErro("Não foi possível consultar os envios da Zenvia. Tente novamente.");
     } finally {
@@ -79,7 +86,7 @@ const HistoricoZenvia = () => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Envios manuais pela Zenvia</CardTitle>
+        <CardTitle>Mensagens enviadas pela Zenvia</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         {envios === null ? (
@@ -108,23 +115,43 @@ const HistoricoZenvia = () => {
           </form>
         ) : (
           <>
-            <div className="flex flex-wrap items-center gap-3">
-              <Button variant="outline" disabled={carregando} onClick={() => consultar(1)}>
+            <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+              event.preventDefault();
+              void consultar(1, busca.trim());
+            }}>
+              <div className="min-w-52 flex-1 space-y-1">
+                <Label htmlFor="buscar-envio-zenvia">Buscar mensagens</Label>
+                <Input
+                  id="buscar-envio-zenvia"
+                  placeholder="Cliente, telefone ou mensagem"
+                  value={busca}
+                  maxLength={120}
+                  onChange={(event) => setBusca(event.target.value)}
+                />
+              </div>
+              <Button type="submit" disabled={carregando}>
+                <Search className="mr-2 h-4 w-4" /> Buscar
+              </Button>
+              {buscaAtiva && (
+                <Button type="button" variant="ghost" disabled={carregando} onClick={() => {
+                  setBusca("");
+                  void consultar(1, "");
+                }}>Limpar busca</Button>
+              )}
+              <Button type="button" variant="outline" disabled={carregando} onClick={() => consultar(1)}>
                 <RefreshCw className="mr-2 h-4 w-4" />
                 {carregando ? "Consultando…" : "Atualizar envios"}
               </Button>
-              <p className="text-sm text-muted-foreground">
-                O aceite indica que a Zenvia recebeu o pedido de envio. Entrega, leitura e respostas ainda não são exibidas.
-              </p>
-            </div>
+            </form>
+            <p className="text-sm text-muted-foreground">O aceite indica que a Zenvia recebeu o pedido de envio.</p>
             {envios.length ? (
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Data e hora</TableHead>
-                    <TableHead>Cliente (ID Sienge)</TableHead>
-                    <TableHead>Remetente</TableHead>
-                    <TableHead>Modelo de mensagem</TableHead>
+                    <TableHead>Cliente</TableHead>
+                    <TableHead>Telefone</TableHead>
+                    <TableHead>Mensagem</TableHead>
                     <TableHead>Status</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -132,23 +159,30 @@ const HistoricoZenvia = () => {
                   {envios.map((envio) => (
                     <TableRow key={`${envio.lote_id}-${envio.cliente_id}`}>
                       <TableCell className="whitespace-nowrap">{horarioEnvio.format(new Date(envio.criado_em))}</TableCell>
-                      <TableCell>{envio.cliente_id}</TableCell>
-                      <TableCell>{envio.remetente}</TableCell>
-                      <TableCell>{envio.modelo_nome || envio.modelo}</TableCell>
+                      <TableCell>{envio.dados_mensagem?.cliente || `Cliente #${envio.cliente_id}`}</TableCell>
+                      <TableCell className="whitespace-nowrap">{envio.dados_mensagem?.telefone || "—"}</TableCell>
                       <TableCell>
-                        <Badge variant={envio.status === "recusado" ? "destructive" : "secondary"}>
-                          {statusZenvia[envio.status]}
-                        </Badge>
-                        {envio.detalhe && <p className="mt-1 text-sm">{envio.detalhe}</p>}
-                        {envio.mensagem_id && (
-                          <p className="mt-1 break-all text-xs text-muted-foreground">ID Zenvia {envio.mensagem_id}</p>
+                        <Button variant="link" type="button" className="block h-auto max-w-[32rem] truncate px-0 text-left"
+                          onClick={() => setDetalhes(envio)}>
+                          {envio.modelo_nome || "Ver mensagem"}
+                        </Button>
+                        {envio.dados_mensagem?.texto && (
+                          <p className="max-w-[32rem] truncate text-sm text-muted-foreground">{envio.dados_mensagem.texto}</p>
                         )}
+                        {envio.dados_mensagem?.anexo && (
+                          <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                            <Paperclip className="h-3 w-3" /> Boleto PDF
+                          </p>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="secondary">Aceito pela Zenvia</Badge>
                       </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
               </Table>
-            ) : <p className="text-sm text-muted-foreground">Nenhum envio manual encontrado nesta página.</p>}
+            ) : <p className="text-sm text-muted-foreground">Nenhuma mensagem encontrada.</p>}
             {(pagina > 1 || temProxima) && (
               <div className="flex items-center gap-3">
                 <Button variant="outline" disabled={carregando || pagina === 1} onClick={() => consultar(pagina - 1)}>
@@ -163,6 +197,39 @@ const HistoricoZenvia = () => {
           </>
         )}
         {erro && <p role="alert" className="text-sm text-destructive">{erro}</p>}
+        <Dialog open={detalhes !== null} onOpenChange={(aberto) => { if (!aberto) setDetalhes(null); }}>
+          {detalhes && (
+            <DialogContent className="max-h-[85vh] overflow-auto">
+              <DialogHeader>
+                <DialogTitle>{detalhes.modelo_nome || "Detalhes da mensagem"}</DialogTitle>
+                <DialogDescription>{horarioEnvio.format(new Date(detalhes.criado_em))} · Aceito pela Zenvia</DialogDescription>
+              </DialogHeader>
+              <dl className="grid gap-2 text-sm sm:grid-cols-2">
+                <div><dt className="font-medium">Cliente</dt><dd>{detalhes.dados_mensagem?.cliente || `#${detalhes.cliente_id}`}</dd></div>
+                <div><dt className="font-medium">Telefone</dt><dd>{detalhes.dados_mensagem?.telefone || "—"}</dd></div>
+                <div><dt className="font-medium">Remetente</dt><dd>{detalhes.remetente}</dd></div>
+                {detalhes.mensagem_id && (
+                  <div><dt className="font-medium">ID Zenvia</dt><dd className="break-all">{detalhes.mensagem_id}</dd></div>
+                )}
+              </dl>
+              {detalhes.dados_mensagem?.texto ? (
+                <p className="whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm">{detalhes.dados_mensagem.texto}</p>
+              ) : (
+                <div className="space-y-2 text-sm">
+                  <p className="text-muted-foreground">O texto completo desta mensagem não está disponível.</p>
+                  {detalhes.dados_mensagem && Object.entries(detalhes.dados_mensagem.campos).map(([campo, valor]) => (
+                    <p key={campo}><strong>{campo}</strong> · {valor}</p>
+                  ))}
+                </div>
+              )}
+              {detalhes.dados_mensagem?.anexo && (
+                <p className="flex items-center gap-2 text-sm">
+                  <Paperclip className="h-4 w-4" /> Boleto PDF · Título {detalhes.dados_mensagem.anexo.titulo}, parcela {detalhes.dados_mensagem.anexo.parcela}
+                </p>
+              )}
+            </DialogContent>
+          )}
+        </Dialog>
       </CardContent>
     </Card>
   );
