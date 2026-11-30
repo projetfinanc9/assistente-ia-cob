@@ -68,8 +68,8 @@ const Dashboard = () => {
   return (
     <main className="space-y-6 p-6">
       <header>
-        <h1 className="mb-2 text-3xl font-bold">Dashboard</h1>
-        <p className="text-muted-foreground">Cobranças manuais e de inadimplência pela Zenvia</p>
+        <h1 className="mb-2 text-3xl font-bold">Laca Financeiro</h1>
+        <p className="text-muted-foreground">Central de cobranças e comunicação com clientes</p>
       </header>
 
       <Card>
