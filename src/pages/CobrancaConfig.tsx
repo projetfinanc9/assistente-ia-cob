@@ -70,7 +70,6 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   async function consultar(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const campos = new FormData(event.currentTarget);
-    const chave = inadimplencia ? chaveConsulta : String(campos.get("chave"));
     const empresa = String(campos.get("empresa") ?? "");
     const centro = String(campos.get("centro_custo") ?? "");
     const filtros: FiltrosConsulta = inadimplencia ? {
@@ -84,11 +83,11 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
       fim: String(campos.get("fim")),
       apenas_vencidas: campos.has("apenas_vencidas"),
     };
-    if (!chave && inadimplencia) {
+    if (!chaveConsulta) {
       setFiltrosPendentes(filtros);
       return;
     }
-    await executarConsulta({ ...filtros, chave });
+    await executarConsulta({ ...filtros, chave: chaveConsulta });
   }
 
   async function liberarConsulta(event: FormEvent<HTMLFormElement>) {
@@ -126,10 +125,8 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         headers,
         cache: "no-store",
       });
-      if (selecionada.origem === "inadimplencia") {
-        if (resposta.status === 401) setChaveConsulta("");
-        else if (resposta.ok || resposta.status === 502) setChaveConsulta(selecionada.chave);
-      }
+      if (resposta.status === 401) setChaveConsulta("");
+      else if (resposta.ok || resposta.status === 502) setChaveConsulta(selecionada.chave);
       if (!resposta.ok) {
         const dados = await resposta.json();
         setErro(typeof dados.detail === "string" ? dados.detail : "Confira os filtros da consulta.");
@@ -204,7 +201,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         <CardHeader><CardTitle>{inadimplencia ? "Consultar títulos inadimplentes" : "Consultar clientes"}</CardTitle></CardHeader>
         <CardContent>
           <form onSubmit={consultar} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {inadimplencia ? (
                 <>
                   <div className="space-y-1">
@@ -231,12 +228,6 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                     <Input id="fim" name="fim" type="date" required />
                   </div>
                 </>
-              )}
-              {!inadimplencia && (
-                <div className="space-y-1">
-                  <Label htmlFor="chave">Chave de acesso</Label>
-                  <Input id="chave" name="chave" type="password" autoComplete="off" required />
-                </div>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-4">
@@ -332,8 +323,8 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
             <DialogDescription>Informe a chave uma vez enquanto esta página estiver aberta.</DialogDescription>
           </DialogHeader>
           <form onSubmit={liberarConsulta} className="space-y-3">
-            <Label htmlFor="chave-inadimplencia">Chave de acesso</Label>
-            <Input id="chave-inadimplencia" name="chave" type="password" autoComplete="off" required />
+            <Label htmlFor="chave-liberar-consulta">Chave de acesso</Label>
+            <Input id="chave-liberar-consulta" name="chave" type="password" autoComplete="off" required />
             <Button type="submit">Consultar</Button>
           </form>
         </DialogContent>
