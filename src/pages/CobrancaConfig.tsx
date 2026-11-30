@@ -11,7 +11,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 type Parcela = { titulo: string; parcela: string; vencimento: string; saldo: string };
 type Cliente = { id: string; nome: string; saldo: string; parcelas: Parcela[]; versao: string };
 type Modelo = { id: string; nome: string; boleto_dias?: number | null };
-type Opcoes = { habilitado: boolean; hoje?: string; remetentes: { id: string; nome: string; modelos: Modelo[] }[] };
+type Opcoes = {
+  habilitado: boolean;
+  hoje?: string;
+  resposta_automatica?: boolean;
+  remetentes: { id: string; nome: string; modelos: Modelo[] }[];
+};
 type Resultado = { id: string; status: string; detalhe: string | null };
 type FiltrosConsulta =
   { origem: "inadimplencia"; empresa?: number; centro_custo?: number } |
@@ -27,6 +32,7 @@ const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL
 const formatarData = (data: string) => data.split("-").reverse().join("/");
 const normalizar = (texto: string) => texto.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{Diacritic}/gu, "");
 const chaveParcela = (item: Parcela) => `${item.titulo}/${item.parcela}`;
+const avisoPadrao = "Agradecemos a sua mensagem. Este número é usado para avisos de cobrança. Para dúvidas ou segunda via de boleto, entre em contato com o Financeiro.";
 
 export default function CobrancaConfig({ inadimplencia = false }: { inadimplencia?: boolean }) {
   const [clientes, setClientes] = useState<Cliente[] | null>(null);
@@ -50,6 +56,8 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const [boletosValidados, setBoletosValidados] = useState<Resultado[]>([]);
   const [validandoBoletos, setValidandoBoletos] = useState(false);
   const [envioIniciado, setEnvioIniciado] = useState(false);
+  const [responderAutomaticamente, setResponderAutomaticamente] = useState(false);
+  const [textoResposta, setTextoResposta] = useState(avisoPadrao);
   const modelosDoRemetente = opcoes?.remetentes.find(item => item.id === remetente)?.modelos ?? [];
   const modelos = modelosDoRemetente.filter(item => !inadimplencia || item.boleto_dias == null);
   const diasBoleto = modelos.find(item => item.id === modelo)?.boleto_dias;
@@ -183,6 +191,8 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     setParcelasEscolhidas({});
     setBoletosValidados([]);
     setEnvioIniciado(false);
+    setResponderAutomaticamente(false);
+    setTextoResposta(avisoPadrao);
     setRevisar(true);
   }
 
@@ -220,6 +230,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     event.preventDefault();
     if (!consulta || !modelo || !remetente || enviando || !opcoes?.habilitado || !chaveEnvio) return;
     if (comBoleto && !boletosProntos) return;
+    if (responderAutomaticamente && (!opcoes.resposta_automatica || !textoResposta.trim())) return;
     const { chave, ...filtros } = consulta;
     const concluidos = new Set(resultados.map(({ id }) => id));
     const pendentes = selecao.filter(({ id }) => !concluidos.has(id));
@@ -237,7 +248,14 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/enviar`, {
           method: "POST",
           headers,
-          body: JSON.stringify({ ...filtros, id: lote, remetente, modelo, clientes }),
+          body: JSON.stringify({
+            ...filtros,
+            id: lote,
+            remetente,
+            modelo,
+            clientes,
+            resposta_automatica: responderAutomaticamente ? textoResposta.trim() : undefined,
+          }),
         });
         const dados = await resposta.json();
         if (!resposta.ok) {
@@ -460,6 +478,36 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
           </ul>
           {opcoes?.habilitado && remetente && modelo && (
             <form onSubmit={enviarSelecionados} className="space-y-3 border-t pt-4">
+              {opcoes.resposta_automatica && (
+                <div className="space-y-2 rounded-md border p-3">
+                  <Label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      className="accent-primary"
+                      checked={responderAutomaticamente}
+                      disabled={envioIniciado}
+                      onChange={(event) => setResponderAutomaticamente(event.target.checked)}
+                    />
+                    Enviar resposta automática se o cliente responder
+                  </Label>
+                  {responderAutomaticamente && (
+                    <>
+                      <Label htmlFor="texto-resposta-automatica">Texto da resposta automática</Label>
+                      <textarea
+                        id="texto-resposta-automatica"
+                        className="w-full rounded-md border bg-background p-2 text-sm"
+                        rows={4}
+                        maxLength={1000}
+                        required
+                        disabled={envioIniciado}
+                        value={textoResposta}
+                        onChange={(event) => setTextoResposta(event.target.value)}
+                      />
+                      <p className="text-xs text-muted-foreground">O aviso é enviado uma vez por cobrança pelo mesmo número.</p>
+                    </>
+                  )}
+                </div>
+              )}
               {comBoleto && !envioIniciado && (
                 <Button
                   type="button"
@@ -475,7 +523,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                   <Label htmlFor="chave-envio">Chave de autorização de envio</Label>
                   <Input id="chave-envio" type="password" autoComplete="off" required value={chaveEnvio}
                     disabled={enviando} onChange={(event) => setChaveEnvio(event.target.value)} />
-                  <Button type="submit" disabled={enviando}>
+                  <Button type="submit" disabled={enviando || (responderAutomaticamente && !textoResposta.trim())}>
                     {enviando ? "Enviando…" : erroEnvio ? "Retomar o mesmo lote" : "Confirmar envio pela Zenvia"}
                   </Button>
                 </>
