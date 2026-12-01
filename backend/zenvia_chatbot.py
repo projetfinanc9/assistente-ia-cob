@@ -226,7 +226,7 @@ def responder(remetente: str, telefone: str, evento: str, conteudo: dict):
 
 def avancar(chave: str, estado: dict, entrada: str, telefone: str, canal: dict) -> tuple[dict, dict]:
     etapa = estado.get("etapa")
-    if entrada == "menu":
+    if entrada == "menu" or etapa in (None, "encerrado"):
         menu = MENU
         if canal.get("modo") == "menu":
             menu += "\n\nEstamos testando o menu. Os documentos ainda não estão disponíveis."
@@ -284,7 +284,7 @@ def avancar(chave: str, estado: dict, entrada: str, telefone: str, canal: dict) 
         except (requests.RequestException, ValueError, TypeError, AttributeError):
             arquivo = texto(FALHA_DOCUMENTO)
         return {"etapa": "encerrado", "consultas": estado["consultas"]}, arquivo
-    return estado, texto("Escreva MENU para iniciar o atendimento.")
+    return {"etapa": "menu"}, texto(MENU)
 
 
 def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
@@ -345,10 +345,5 @@ def encaminhar_chatbot(db, tarefas, remetente: str, telefone: str, evento: str,
     chave = digest(remetente, telefone)
     linhas = db.table(SESSOES).select("estado,revisao,expira_em,ocupado_ate").eq("id", chave).limit(1).execute().data
     sessao = linhas[0] if linhas else None
-    if entrada != "menu":
-        ativa = sessao and datetime.fromisoformat(sessao["expira_em"]) > agora_utc()
-        if not ativa or sessao["estado"].get("etapa") == "encerrado":
-            # Uma resposta contendo documento ou código jamais deve ir ao histórico da cobrança.
-            return dados_de_validacao
     tarefas.add_task(tratar, db, chave, sessao, remetente, telefone, evento, entrada, canal)
     return True
