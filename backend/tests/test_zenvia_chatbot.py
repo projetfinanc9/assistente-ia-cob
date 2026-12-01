@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -161,14 +161,26 @@ class ChatbotTest(unittest.TestCase):
         self.assertEqual(self.db.consultadas, [respostas.ENVIOS, respostas.ENVIOS])
         self.zenvia.assert_not_called()
 
-    def test_menu_piloto_responde_sem_sienge_ou_smtp(self):
+    def test_primeiro_texto_abre_menu_piloto_sem_sienge_ou_smtp(self):
         os.environ.update(LACA_CHATBOT_MODO="menu", LACA_CHATBOT_CANAIS=json.dumps({REMETENTE: {}}))
         del os.environ["LACA_CHATBOT_SMTP_HOST"]
         del os.environ["LACA_CHATBOT_PDF_HOSTS"]
-        self.assertEqual(self.receber("menu"), 204)
+        self.assertEqual(self.receber("Oi, preciso de ajuda", id_evento="ola"), 204)
         self.assertIn("Estamos testando", self.conteudo()["text"])
+        self.assertEqual(self.receber("Oi, preciso de ajuda", id_evento="ola"), 204)
+        self.zenvia.assert_called_once()
         self.assertEqual(self.receber("1"), 204)
         self.assertIn("Opção recebida", self.conteudo()["text"])
+        self.sienge.assert_not_called()
+        self.smtp.assert_not_called()
+
+    def test_texto_depois_da_expiracao_reabre_o_menu(self):
+        self.assertEqual(self.receber("Bom dia"), 204)
+        self.assertEqual(self.receber("1"), 204)
+        sessao = next(iter(self.db.tabelas[chatbot.SESSOES].values()))
+        sessao["expira_em"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        self.assertEqual(self.receber("Voltei"), 204)
+        self.assertEqual(self.conteudo(), chatbot.texto(chatbot.MENU))
         self.sienge.assert_not_called()
         self.smtp.assert_not_called()
 
