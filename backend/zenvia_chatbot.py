@@ -1,0 +1,341 @@
+"""Autoatendimento financeiro opt-in, integrado ao webhook autenticado da Zenvia.
+
+Standby: mantenha LACA_CHATBOT_ATIVO ausente ou igual a 0.
+Antes do piloto, aplique a migração laca_chatbot e configure:
+- LACA_CHATBOT_CANAIS: JSON por remetente, com empresa e centro numéricos.
+- LACA_CHATBOT_SEGREDO: segredo aleatório de ao menos 32 caracteres.
+- LACA_CHATBOT_SMTP_HOST, LACA_CHATBOT_SMTP_USUARIO, LACA_CHATBOT_SMTP_SENHA:
+  credencial de envio do e-mail de verificação por SMTP com STARTTLS (porta 587).
+- LACA_CHATBOT_PDF_HOSTS: domínios exatos dos PDFs do Sienge, separados por vírgula.
+- LACA_CHATBOT_TELEFONES_PILOTO: números autorizados em formato DDI/DDD, separados por vírgula.
+A lista de piloto é obrigatória para ativar o atendimento. O token e a chave já usados
+no webhook da Zenvia continuam necessários.
+Valide separadamente as permissões dos três serviços de PDF do Sienge no piloto.
+"""
+
+from datetime import date, datetime, timedelta, timezone
+from email.message import EmailMessage
+from hashlib import sha256
+from hmac import compare_digest, new as hmac_new
+import json
+import logging
+import os
+import re
+from secrets import randbelow
+import smtplib
+import ssl
+from urllib.parse import urlsplit
+
+from httpx import HTTPError
+from postgrest.exceptions import APIError
+import requests
+
+from zenvia_piloto import MESSAGES_URL, saldo_aberto
+
+log = logging.getLogger(__name__)
+SESSOES = "laca_chatbot_sessoes"
+EVENTOS = "laca_chatbot_eventos"
+MENU = ("Olá! Autoatendimento da Laca Engenharia. Responda com uma opção:\n"
+        "1 — Segunda via de boleto\n2 — Extrato do cliente\n3 — Saldo devedor")
+FALHA_IDENTIDADE = "Não conseguimos validar o cadastro. Confira os dados ou procure o Financeiro."
+FALHA_DOCUMENTO = "Não conseguimos disponibilizar o documento agora. Consulte o Financeiro."
+DOCUMENTOS = {
+    "1": "segunda-via-boleto.pdf",
+    "2": "extrato-do-cliente.pdf",
+    "3": "saldo-devedor.pdf",
+}
+
+
+def configuracao(remetente: str, telefone: str) -> dict | None:
+    if os.getenv("LACA_CHATBOT_ATIVO") != "1":
+        return None
+    if not all(os.getenv(k) for k in ("LACA_CHATBOT_SEGREDO", "LACA_CHATBOT_SMTP_HOST",
+                                      "LACA_CHATBOT_SMTP_USUARIO", "LACA_CHATBOT_SMTP_SENHA",
+                                      "LACA_CHATBOT_PDF_HOSTS", "ZENVIA_API_TOKEN")):
+        return None
+    if len(os.environ["LACA_CHATBOT_SEGREDO"]) < 32:
+        return None
+    piloto = {x.strip() for x in os.getenv("LACA_CHATBOT_TELEFONES_PILOTO", "").split(",") if x.strip()}
+    if telefone not in piloto:
+        return None
+    try:
+        canal = json.loads(os.getenv("LACA_CHATBOT_CANAIS", "{}"))[remetente]
+        if all(type(canal[k]) is int and canal[k] > 0 for k in ("empresa", "centro")):
+            return canal
+    except (ValueError, TypeError, KeyError):
+        pass
+    return None
+
+
+def agora_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def digest(*campos: str) -> str:
+    payload = json.dumps(campos, ensure_ascii=True).encode()
+    return hmac_new(os.environ["LACA_CHATBOT_SEGREDO"].encode(), payload, sha256).hexdigest()
+
+
+def obter_sienge(caminho: str, parametros: dict | None = None) -> dict:
+    from sienge.sienge_config import BASE_URL, json_headers
+
+    resposta = requests.get(f"{BASE_URL}/{caminho}", params=parametros, headers=json_headers,
+                            timeout=10, allow_redirects=False)
+    if resposta.status_code != 200:
+        raise ValueError(f"Sienge HTTP {resposta.status_code}")
+    dados = resposta.json()
+    if not isinstance(dados, dict):
+        raise ValueError("Resposta inesperada do Sienge.")
+    return dados
+
+
+def telefone_cadastrado(telefone: str, cadastro: dict) -> bool:
+    for item in cadastro.get("phones") or []:
+        if not isinstance(item, dict):
+            continue
+        ddi = re.sub(r"\D", "", str(item.get("idd") or ""))
+        numero = re.sub(r"\D", "", str(item.get("number") or ""))
+        if ddi not in ("", "55"):
+            continue
+        if len(numero) in (10, 11):
+            numero = "55" + numero
+        if numero == telefone:
+            return True
+    return False
+
+
+def verificar_cadastro(documento: str, telefone: str) -> tuple[int, str] | None:
+    campo = "cpf" if len(documento) == 11 else "cnpj"
+    resultados = obter_sienge("customers", {campo: documento, "limit": 2}).get("results")
+    if not isinstance(resultados, list) or len(resultados) != 1:
+        return None
+    registro = resultados[0]
+    cliente = registro.get("id")
+    if type(cliente) is not int or cliente <= 0:
+        return None
+    cadastro = obter_sienge(f"customers/{cliente}")
+    salvo = re.sub(r"\D", "", str(cadastro.get(campo) or ""))
+    email = str(cadastro.get("email") or "").strip()
+    if salvo != documento or not telefone_cadastrado(telefone, cadastro):
+        return None
+    if not re.fullmatch(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+", email):
+        return None
+    return cliente, email
+
+
+def enviar_codigo(email: str, codigo: str):
+    usuario = os.environ["LACA_CHATBOT_SMTP_USUARIO"]
+    mensagem = EmailMessage()
+    mensagem["From"] = usuario
+    mensagem["To"] = email
+    mensagem["Subject"] = "Código de verificação — Laca Financeiro"
+    mensagem.set_content(f"Seu código para confirmar o atendimento iniciado no WhatsApp é {codigo}.\n"
+                         "Ele expira em 10 minutos. Ignore este e-mail se não solicitou o atendimento.")
+    contexto = ssl.create_default_context()
+    with smtplib.SMTP(os.environ["LACA_CHATBOT_SMTP_HOST"],
+                      int(os.getenv("LACA_CHATBOT_SMTP_PORTA", "587")), timeout=10) as smtp:
+        smtp.starttls(context=contexto)
+        smtp.login(usuario, os.environ["LACA_CHATBOT_SMTP_SENHA"])
+        smtp.send_message(mensagem)
+
+
+def escopo(cliente: int, canal: dict) -> dict:
+    return {"customerId": cliente, "companyId": canal["empresa"], "jointVentureId": canal["centro"]}
+
+
+def listar_opcoes(cliente: int, canal: dict, acao: str) -> list[dict]:
+    resposta = obter_sienge("customer-financial-statements", escopo(cliente, canal))
+    opcoes = {}
+    for item in resposta.get("results") or []:
+        titulos = item.get("billsReceivable")
+        for titulo in titulos if isinstance(titulos, list) else [titulos]:
+            if not isinstance(titulo, dict) or titulo.get("subJudice") is True:
+                continue
+            identificador = titulo.get("billReceivableId")
+            if type(identificador) is not int or identificador <= 0:
+                continue
+            if acao != "1":
+                opcoes[identificador] = {"titulo": identificador, "rotulo": f"Título {identificador}"}
+                continue
+            for parcela in titulo.get("installments") or []:
+                id_parcela = parcela.get("installmentId")
+                if type(id_parcela) is not int or id_parcela <= 0 or not saldo_aberto(parcela.get("currentBalance")):
+                    continue
+                if parcela.get("generatedBillet") is not True:
+                    continue
+                try:
+                    vencimento = date.fromisoformat(str(parcela.get("dueDate"))[:10]).strftime("%d/%m/%Y")
+                except ValueError:
+                    vencimento = "vencimento indisponível"
+                opcoes[(identificador, id_parcela)] = {
+                    "titulo": identificador, "parcela": id_parcela,
+                    "rotulo": f"Título {identificador}, parcela {id_parcela} · {vencimento}",
+                }
+    return list(opcoes.values())[:10]
+
+
+def gerar_documento(acao: str, cliente: int, selecao: dict, canal: dict) -> dict:
+    titulo = selecao["titulo"]
+    if acao == "1":
+        dados = obter_sienge("payment-slip-notification",
+                             {"billReceivableId": titulo, "installmentId": selecao["parcela"]})
+    elif acao == "2":
+        dados = obter_sienge("customer-financial-statements/pdf",
+                             {**escopo(cliente, canal), "billReceivableId": titulo})
+    else:
+        dados = obter_sienge("current-debit-balance/pdf",
+                             {"customerId": cliente, "numberTitle": titulo, "costCenterIdIn": canal["centro"]})
+    registros = dados.get("results")
+    candidatos = [dados, registros[0]] if isinstance(registros, list) and len(registros) == 1 else [dados]
+    autorizados = {s.strip().lower() for s in os.environ["LACA_CHATBOT_PDF_HOSTS"].split(",") if s.strip()}
+    for item in candidatos:
+        if not isinstance(item, dict):
+            continue
+        link = item.get("urlReport") or item.get("url")
+        if not isinstance(link, str):
+            continue
+        partes = urlsplit(link)
+        if (partes.scheme == "https" and partes.hostname in autorizados and partes.username is None
+                and partes.port in (None, 443) and not partes.fragment):
+            return {"type": "file", "fileUrl": link, "fileMimeType": "application/pdf", "fileName": DOCUMENTOS[acao]}
+    raise ValueError("O Sienge não devolveu um endereço de PDF autorizado.")
+
+
+def texto(mensagem: str) -> dict:
+    return {"type": "text", "text": mensagem}
+
+
+def responder(remetente: str, telefone: str, evento: str, conteudo: dict):
+    resposta = requests.post(
+        MESSAGES_URL, headers={"X-API-TOKEN": os.environ["ZENVIA_API_TOKEN"]},
+        json={"from": remetente, "to": telefone, "externalId": f"laca-chatbot-{digest(evento)[:32]}",
+              "contents": [conteudo]},
+        timeout=8, allow_redirects=False,
+    )
+    if not 200 <= resposta.status_code < 300:
+        log.warning("Chatbot: a Zenvia não aceitou a resposta HTTP %s.", resposta.status_code)
+
+
+def avancar(chave: str, estado: dict, entrada: str, telefone: str, canal: dict) -> tuple[dict, dict]:
+    etapa = estado.get("etapa")
+    if entrada == "menu":
+        return {"etapa": "menu", "consultas": estado.get("consultas", 0)}, texto(MENU)
+    if etapa == "menu":
+        if entrada not in DOCUMENTOS:
+            return estado, texto(MENU)
+        return {**estado, "etapa": "documento", "acao": entrada}, texto("Informe o CPF ou CNPJ do titular do contrato.")
+    if etapa == "documento":
+        if not re.fullmatch(r"[0-9./ -]{11,18}", entrada) or len(re.sub(r"\D", "", entrada)) not in (11, 14):
+            return estado, texto("Informe um CPF ou CNPJ válido ou escreva MENU para voltar.")
+        if estado.get("consultas", 0) >= 3:
+            return {**estado, "etapa": "bloqueado"}, texto(FALHA_IDENTIDADE)
+        estado = {**estado, "consultas": estado.get("consultas", 0) + 1}
+        try:
+            cadastro = verificar_cadastro(re.sub(r"\D", "", entrada), telefone)
+            if cadastro is None:
+                return estado, texto(FALHA_IDENTIDADE)
+            cliente, email = cadastro
+            codigo = f"{randbelow(1_000_000):06d}"
+            enviar_codigo(email, codigo)
+        except (requests.RequestException, smtplib.SMTPException, OSError, ValueError, TypeError, AttributeError):
+            return estado, texto(FALHA_IDENTIDADE)
+        return {
+            **estado, "etapa": "codigo", "cliente": cliente, "codigo": digest(chave, codigo),
+            "expira_codigo": (agora_utc() + timedelta(minutes=10)).isoformat(), "erros": 0,
+        }, texto("Enviamos um código ao e-mail cadastrado no Sienge. Responda com os seis números para continuar.")
+    if etapa == "codigo":
+        if not re.fullmatch(r"[0-9]{6}", entrada):
+            return estado, texto("Digite os seis números do código enviado ao e-mail.")
+        if agora_utc() >= datetime.fromisoformat(estado["expira_codigo"]):
+            return {"etapa": "menu", "consultas": estado["consultas"]}, texto("Código vencido. Digite MENU para retomar.")
+        if not compare_digest(estado["codigo"], digest(chave, entrada)):
+            erros = estado["erros"] + 1
+            if erros >= 3:
+                return {"etapa": "bloqueado", "consultas": estado["consultas"]}, texto(FALHA_IDENTIDADE)
+            return {**estado, "erros": erros}, texto("Código incorreto. Confira o e-mail e tente novamente.")
+        estado = {k: v for k, v in estado.items() if k not in {"codigo", "expira_codigo", "erros"}}
+        try:
+            opcoes = listar_opcoes(estado["cliente"], canal, estado["acao"])
+            if opcoes:
+                itens = "\n".join(f"{i}. {item['rotulo']}" for i, item in enumerate(opcoes, 1))
+                return {**estado, "etapa": "escolha", "opcoes": opcoes}, texto("Escolha pelo número:\n" + itens)
+        except (requests.RequestException, ValueError, TypeError, AttributeError):
+            pass
+        return {"etapa": "encerrado", "consultas": estado["consultas"]}, texto(FALHA_DOCUMENTO)
+    if etapa == "escolha":
+        opcoes = estado["opcoes"]
+        if not re.fullmatch(r"[0-9]{1,2}", entrada) or not 1 <= int(entrada) <= len(opcoes):
+            return estado, texto("Responda com um dos números da lista ou escreva MENU.")
+        try:
+            arquivo = gerar_documento(estado["acao"], estado["cliente"], opcoes[int(entrada) - 1], canal)
+        except (requests.RequestException, ValueError, TypeError, AttributeError):
+            arquivo = texto(FALHA_DOCUMENTO)
+        return {"etapa": "encerrado", "consultas": estado["consultas"]}, arquivo
+    return estado, texto("Escreva MENU para iniciar o atendimento.")
+
+
+def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
+           evento: str, entrada: str, canal: dict):
+    agora = agora_utc()
+    try:
+        recebida = db.table(EVENTOS).upsert({"id": digest(evento)}, on_conflict="id",
+                                           ignore_duplicates=True).execute().data
+        if not recebida:
+            return
+        tabela = db.table(SESSOES)
+        if sessao:
+            if datetime.fromisoformat(sessao["ocupado_ate"]) > agora:
+                return
+            revisao = sessao["revisao"] + 1
+            atualizada = tabela.update({"revisao": revisao, "ocupado_ate": (agora + timedelta(seconds=90)).isoformat()}).eq(
+                "id", chave
+            ).eq("revisao", sessao["revisao"]).execute().data
+            if not atualizada:
+                return
+            expira = datetime.fromisoformat(sessao["expira_em"])
+            estado = sessao["estado"] if expira > agora else {}
+        else:
+            revisao, estado, expira = 1, {}, agora
+            criada = tabela.upsert({"id": chave, "revisao": revisao, "estado": estado,
+                                    "expira_em": agora.isoformat(),
+                                    "ocupado_ate": (agora + timedelta(seconds=90)).isoformat()},
+                                   on_conflict="id", ignore_duplicates=True).execute().data
+            if not criada:
+                return
+
+        if estado.get("etapa") == "bloqueado":
+            novo, conteudo = estado, texto("A validação está bloqueada temporariamente. Procure o Financeiro.")
+        else:
+            novo, conteudo = avancar(chave, estado, entrada, telefone, canal)
+        if expira <= agora:
+            expira = agora + timedelta(minutes=15)
+        atualizada = tabela.update({"estado": novo, "expira_em": expira.isoformat(),
+                                    "ocupado_ate": agora_utc().isoformat()}).eq(
+            "id", chave
+        ).eq("revisao", revisao).execute().data
+        if atualizada:
+            responder(remetente, telefone, evento, conteudo)
+    except (APIError, HTTPError, OSError, requests.RequestException, ValueError, AttributeError, TypeError):
+        log.warning("Chatbot: não foi possível concluir o atendimento.")
+
+
+def encaminhar_chatbot(db, tarefas, remetente: str, telefone: str, evento: str,
+                       recebido_em: datetime, mensagem: str | None) -> bool:
+    canal = configuracao(remetente, telefone)
+    if canal is None or not mensagem:
+        return False
+    entrada = mensagem.strip().casefold()
+    dados_de_validacao = bool(re.fullmatch(r"[0-9./ -]{6,18}", entrada)
+                              and len(re.sub(r"\D", "", entrada)) in (6, 11, 14))
+    if recebido_em <= agora_utc() - timedelta(minutes=10):
+        return dados_de_validacao
+    chave = digest(remetente, telefone)
+    linhas = db.table(SESSOES).select("estado,revisao,expira_em,ocupado_ate").eq("id", chave).limit(1).execute().data
+    sessao = linhas[0] if linhas else None
+    if entrada != "menu":
+        ativa = sessao and datetime.fromisoformat(sessao["expira_em"]) > agora_utc()
+        if not ativa or sessao["estado"].get("etapa") == "encerrado":
+            # Uma resposta contendo documento ou código jamais deve ir ao histórico da cobrança.
+            return dados_de_validacao
+    tarefas.add_task(tratar, db, chave, sessao, remetente, telefone, evento, entrada, canal)
+    return True
