@@ -184,6 +184,40 @@ class ChatbotTest(unittest.TestCase):
         self.sienge.assert_not_called()
         self.smtp.assert_not_called()
 
+    def configurar_piloto_email(self, email=EMAIL, dominio="cctcontrol"):
+        os.environ.update(
+            LACA_CHATBOT_MODO="verificacao",
+            LACA_CHATBOT_EMAIL_PILOTO=email,
+            LACA_CHATBOT_RESEND_API_KEY="chave-simulada",
+            LACA_CHATBOT_EMAIL_REMETENTE="onboarding@resend.dev",
+            SIENGE_SUBDOMAIN=dominio,
+        )
+        del os.environ["LACA_CHATBOT_PDF_HOSTS"]
+
+    def test_piloto_confirma_codigo_sem_consultar_titulos(self):
+        self.configurar_piloto_email()
+        for mensagem in ("Oi", "1", CPF):
+            self.assertEqual(self.receber(mensagem), 204)
+        self.smtp.assert_called_once_with(EMAIL, "123456")
+        self.assertEqual(self.receber("123456"), 204)
+        self.assertIn("Código confirmado", self.conteudo()["text"])
+        self.assertEqual(self.sienge.call_count, 2)
+        self.assertNotIn(EMAIL, json.dumps(self.db.tabelas))
+
+    def test_piloto_nao_envia_para_email_fora_do_teste(self):
+        self.configurar_piloto_email(email="outro@example.test")
+        for mensagem in ("Oi", "1", CPF):
+            self.assertEqual(self.receber(mensagem), 204)
+        self.smtp.assert_not_called()
+        self.assertEqual(self.conteudo(), chatbot.texto(chatbot.FALHA_IDENTIDADE))
+
+    def test_piloto_de_email_fica_inativo_fora_da_ccontrol(self):
+        self.configurar_piloto_email(dominio="lacaengenharia")
+        self.assertEqual(self.receber("Oi"), 204)
+        self.zenvia.assert_not_called()
+        self.smtp.assert_not_called()
+        self.sienge.assert_not_called()
+
     def autenticar(self, opcao):
         for mensagem in (" MENU ", opcao, CPF):
             self.assertEqual(self.receber(mensagem), 204)
@@ -237,3 +271,19 @@ class ChatbotTest(unittest.TestCase):
         self.sienge.return_value = {"results": [{"urlReport": "https://outro.example.test/boleto.pdf"}]}
         self.assertEqual(self.receber("1"), 204)
         self.assertEqual(self.conteudo(), chatbot.texto(chatbot.FALHA_DOCUMENTO))
+
+
+class ResendTest(unittest.TestCase):
+    def test_resend_recebe_codigo_por_https(self):
+        with patch.dict(os.environ, {
+            "LACA_CHATBOT_RESEND_API_KEY": "chave-simulada",
+            "LACA_CHATBOT_EMAIL_REMETENTE": "onboarding@resend.dev",
+        }, clear=True), patch.object(chatbot.requests, "post", return_value=SimpleNamespace(
+            status_code=200, json=lambda: {"id": "email-simulado"},
+        )) as envio:
+            chatbot.enviar_codigo(EMAIL, "123456")
+        self.assertEqual(envio.call_args.args, ("https://api.resend.com/emails",))
+        self.assertEqual(envio.call_args.kwargs["headers"], {"Authorization": "Bearer chave-simulada"})
+        self.assertEqual(envio.call_args.kwargs["json"]["to"], [EMAIL])
+        self.assertIn("123456", envio.call_args.kwargs["json"]["text"])
+        self.assertFalse(envio.call_args.kwargs["allow_redirects"])
