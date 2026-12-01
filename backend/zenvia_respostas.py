@@ -15,6 +15,7 @@ from postgrest.exceptions import APIError
 import requests
 
 from zenvia_piloto import MESSAGES_URL, autorizar_previa
+from zenvia_chatbot import encaminhar_chatbot
 
 router = APIRouter()
 ENVIOS = "zenvia_envios_manuais"
@@ -177,6 +178,8 @@ def receber_resposta(evento: dict, tarefas: BackgroundTasks):
 
     db = banco()
     try:
+        if encaminhar_chatbot(db, tarefas, remetente, cliente, mensagem_id, instante, texto_recebido):
+            return
         busca = db.table(ENVIOS).select("lote_id,cliente_id,resposta_automatica,aviso_recebido_id").eq(
             "status", "aceito"
         ).eq("remetente", remetente).eq("dados_mensagem->>telefone", cliente).lte("criado_em", instante.isoformat())
