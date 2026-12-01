@@ -5,6 +5,10 @@ Antes do piloto, aplique a migração laca_chatbot e configure:
 - LACA_CHATBOT_CANAIS: JSON por remetente, com empresa e centro numéricos.
 - LACA_CHATBOT_MODO=menu: piloto sem dados reais. Nesse modo, use um objeto vazio
   no remetente e deixe SMTP e domínios de PDFs sem configurar.
+- LACA_CHATBOT_MODO=verificacao: valida o código na Ccontrol sem consultar títulos
+  nem enviar PDFs. Requer LACA_CHATBOT_EMAIL_PILOTO com o e-mail do cadastro de teste.
+- LACA_CHATBOT_RESEND_API_KEY e LACA_CHATBOT_EMAIL_REMETENTE: envio do código
+  pela API HTTPS do Resend.
 - LACA_CHATBOT_SEGREDO: segredo aleatório de ao menos 32 caracteres.
 - LACA_CHATBOT_SMTP_HOST, LACA_CHATBOT_SMTP_USUARIO, LACA_CHATBOT_SMTP_SENHA:
   credencial de envio do e-mail de verificação por SMTP com STARTTLS (porta 587).
@@ -37,6 +41,7 @@ from zenvia_piloto import MESSAGES_URL, saldo_aberto
 log = logging.getLogger(__name__)
 SESSOES = "laca_chatbot_sessoes"
 EVENTOS = "laca_chatbot_eventos"
+RESEND_EMAILS = "https://api.resend.com/emails"
 MENU = ("Olá! Autoatendimento da Laca Engenharia. Responda com uma opção:\n"
         "1 — Segunda via de boleto\n2 — Extrato do cliente\n3 — Saldo devedor")
 FALHA_IDENTIDADE = "Não conseguimos validar o cadastro. Confira os dados ou procure o Financeiro."
@@ -63,13 +68,20 @@ def configuracao(remetente: str, telefone: str) -> dict | None:
         modo = os.getenv("LACA_CHATBOT_MODO", "documentos")
         if modo == "menu":
             return {"modo": "menu"}
-        if modo != "documentos":
+        resend = bool(os.getenv("LACA_CHATBOT_RESEND_API_KEY") and os.getenv("LACA_CHATBOT_EMAIL_REMETENTE"))
+        if modo == "verificacao":
+            subdominio = os.getenv("SIENGE_SUBDOMINIO") or os.getenv("SIENGE_SUBDOMAIN")
+            email_piloto = os.getenv("LACA_CHATBOT_EMAIL_PILOTO", "").strip()
+            if resend and subdominio in {"ccontrol", "cctcontrol"} and email_piloto:
+                return {"modo": modo, "email_piloto": email_piloto}
             return None
-        if not all(os.getenv(k) for k in ("LACA_CHATBOT_SMTP_HOST", "LACA_CHATBOT_SMTP_USUARIO",
-                                          "LACA_CHATBOT_SMTP_SENHA", "LACA_CHATBOT_PDF_HOSTS")):
+        if modo != "documentos" or not os.getenv("LACA_CHATBOT_PDF_HOSTS"):
             return None
-        if all(type(canal[k]) is int and canal[k] > 0 for k in ("empresa", "centro")):
-            return canal
+        smtp_configurado = all(os.getenv(k) for k in (
+            "LACA_CHATBOT_SMTP_HOST", "LACA_CHATBOT_SMTP_USUARIO", "LACA_CHATBOT_SMTP_SENHA",
+        ))
+        if (resend or smtp_configurado) and all(type(canal[k]) is int and canal[k] > 0 for k in ("empresa", "centro")):
+            return {**canal, "modo": modo}
     except (ValueError, TypeError, KeyError):
         pass
     return None
@@ -132,13 +144,32 @@ def verificar_cadastro(documento: str, telefone: str) -> tuple[int, str] | None:
 
 
 def enviar_codigo(email: str, codigo: str):
+    assunto = "Código de verificação — Laca Financeiro"
+    corpo = (f"Seu código para confirmar o atendimento iniciado no WhatsApp é {codigo}.\n"
+             "Ele expira em 10 minutos. Ignore este e-mail se não solicitou o atendimento.")
+    chave_resend = os.getenv("LACA_CHATBOT_RESEND_API_KEY")
+    remetente = os.getenv("LACA_CHATBOT_EMAIL_REMETENTE")
+    if chave_resend and remetente:
+        resposta = requests.post(
+            RESEND_EMAILS,
+            headers={"Authorization": f"Bearer {chave_resend}"},
+            json={"from": remetente, "to": [email], "subject": assunto, "text": corpo},
+            timeout=8, allow_redirects=False,
+        )
+        if not 200 <= resposta.status_code < 300:
+            log.warning("Chatbot: Resend recusou o envio HTTP %s.", resposta.status_code)
+            raise ValueError("O Resend não aceitou o envio do código.")
+        dados = resposta.json()
+        if not isinstance(dados, dict) or not isinstance(dados.get("id"), str) or not dados["id"]:
+            raise ValueError("O Resend não retornou o identificador do e-mail.")
+        return
+
     usuario = os.environ["LACA_CHATBOT_SMTP_USUARIO"]
     mensagem = EmailMessage()
     mensagem["From"] = usuario
     mensagem["To"] = email
-    mensagem["Subject"] = "Código de verificação — Laca Financeiro"
-    mensagem.set_content(f"Seu código para confirmar o atendimento iniciado no WhatsApp é {codigo}.\n"
-                         "Ele expira em 10 minutos. Ignore este e-mail se não solicitou o atendimento.")
+    mensagem["Subject"] = assunto
+    mensagem.set_content(corpo)
     contexto = ssl.create_default_context()
     with smtplib.SMTP(os.environ["LACA_CHATBOT_SMTP_HOST"],
                       int(os.getenv("LACA_CHATBOT_SMTP_PORTA", "587")), timeout=10) as smtp:
@@ -230,6 +261,8 @@ def avancar(chave: str, estado: dict, entrada: str, telefone: str, canal: dict) 
         menu = MENU
         if canal.get("modo") == "menu":
             menu += "\n\nEstamos testando o menu. Os documentos ainda não estão disponíveis."
+        if canal["modo"] == "verificacao":
+            menu += "\n\nPiloto da Ccontrol. Use apenas o cadastro de teste para validar o código por e-mail."
         return {"etapa": "menu", "consultas": estado.get("consultas", 0)}, texto(menu)
     if canal.get("modo") == "menu":
         return {"etapa": "menu"}, texto("Opção recebida. Neste teste, o menu funciona sem consultar documentos do Sienge.\n\n" + MENU)
@@ -248,6 +281,8 @@ def avancar(chave: str, estado: dict, entrada: str, telefone: str, canal: dict) 
             if cadastro is None:
                 return estado, texto(FALHA_IDENTIDADE)
             cliente, email = cadastro
+            if canal["modo"] == "verificacao" and email.casefold() != canal["email_piloto"].casefold():
+                return estado, texto(FALHA_IDENTIDADE)
             codigo = f"{randbelow(1_000_000):06d}"
             enviar_codigo(email, codigo)
         except (requests.RequestException, smtplib.SMTPException, OSError, ValueError, TypeError, AttributeError):
@@ -266,6 +301,10 @@ def avancar(chave: str, estado: dict, entrada: str, telefone: str, canal: dict) 
             if erros >= 3:
                 return {"etapa": "bloqueado", "consultas": estado["consultas"]}, texto(FALHA_IDENTIDADE)
             return {**estado, "erros": erros}, texto("Código incorreto. Confira o e-mail e tente novamente.")
+        if canal["modo"] == "verificacao":
+            return {"etapa": "encerrado", "consultas": estado["consultas"]}, texto(
+                "Código confirmado. O teste de verificação por e-mail foi concluído."
+            )
         estado = {k: v for k, v in estado.items() if k not in {"codigo", "expira_codigo", "erros"}}
         try:
             opcoes = listar_opcoes(estado["cliente"], canal, estado["acao"])
@@ -342,7 +381,8 @@ def encaminhar_chatbot(db, tarefas, remetente: str, telefone: str, evento: str,
                               and len(re.sub(r"\D", "", entrada)) in (6, 11, 14))
     if recebido_em <= agora_utc() - timedelta(minutes=10):
         return dados_de_validacao
-    chave = digest(remetente, telefone)
+    chave = (digest("verificacao-ccontrol", remetente, telefone)
+             if canal["modo"] == "verificacao" else digest(remetente, telefone))
     linhas = db.table(SESSOES).select("estado,revisao,expira_em,ocupado_ate").eq("id", chave).limit(1).execute().data
     sessao = linhas[0] if linhas else None
     tarefas.add_task(tratar, db, chave, sessao, remetente, telefone, evento, entrada, canal)
