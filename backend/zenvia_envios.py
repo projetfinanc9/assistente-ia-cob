@@ -111,9 +111,16 @@ def opcoes(response: Response):
 
 @router.get("/empreendimentos")
 def empreendimentos_cobranca(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    subdominio = os.getenv("SIENGE_SUBDOMINIO") or os.getenv("SIENGE_SUBDOMAIN") or ""
+    if subdominio.strip().casefold() in {"ccontrol", "cctcontrol"}:
+        return [{
+            "id": 130, "nome": "Ccontrol · Centro de custo 130 (teste)",
+            "empresa": 58, "centro_custo": 130, "remetente": "",
+        }]
+
     from supabase_client import supabase
 
-    response.headers["Cache-Control"] = "no-store"
     if supabase is None:
         raise HTTPException(503, "O cadastro de empreendimentos está indisponível.")
     try:
