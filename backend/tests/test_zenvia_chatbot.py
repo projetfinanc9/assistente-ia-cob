@@ -161,6 +161,17 @@ class ChatbotTest(unittest.TestCase):
         self.assertEqual(self.db.consultadas, [respostas.ENVIOS, respostas.ENVIOS])
         self.zenvia.assert_not_called()
 
+    def test_menu_piloto_responde_sem_sienge_ou_smtp(self):
+        os.environ.update(LACA_CHATBOT_MODO="menu", LACA_CHATBOT_CANAIS=json.dumps({REMETENTE: {}}))
+        del os.environ["LACA_CHATBOT_SMTP_HOST"]
+        del os.environ["LACA_CHATBOT_PDF_HOSTS"]
+        self.assertEqual(self.receber("menu"), 204)
+        self.assertIn("Estamos testando", self.conteudo()["text"])
+        self.assertEqual(self.receber("1"), 204)
+        self.assertIn("Opção recebida", self.conteudo()["text"])
+        self.sienge.assert_not_called()
+        self.smtp.assert_not_called()
+
     def autenticar(self, opcao):
         for mensagem in (" MENU ", opcao, CPF):
             self.assertEqual(self.receber(mensagem), 204)

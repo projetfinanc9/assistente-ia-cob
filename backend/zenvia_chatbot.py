@@ -3,6 +3,8 @@
 Standby: mantenha LACA_CHATBOT_ATIVO ausente ou igual a 0.
 Antes do piloto, aplique a migração laca_chatbot e configure:
 - LACA_CHATBOT_CANAIS: JSON por remetente, com empresa e centro numéricos.
+- LACA_CHATBOT_MODO=menu: piloto sem dados reais. Nesse modo, use um objeto vazio
+  no remetente e deixe SMTP e domínios de PDFs sem configurar.
 - LACA_CHATBOT_SEGREDO: segredo aleatório de ao menos 32 caracteres.
 - LACA_CHATBOT_SMTP_HOST, LACA_CHATBOT_SMTP_USUARIO, LACA_CHATBOT_SMTP_SENHA:
   credencial de envio do e-mail de verificação por SMTP com STARTTLS (porta 587).
@@ -49,17 +51,23 @@ DOCUMENTOS = {
 def configuracao(remetente: str, telefone: str) -> dict | None:
     if os.getenv("LACA_CHATBOT_ATIVO") != "1":
         return None
-    if not all(os.getenv(k) for k in ("LACA_CHATBOT_SEGREDO", "LACA_CHATBOT_SMTP_HOST",
-                                      "LACA_CHATBOT_SMTP_USUARIO", "LACA_CHATBOT_SMTP_SENHA",
-                                      "LACA_CHATBOT_PDF_HOSTS", "ZENVIA_API_TOKEN")):
-        return None
-    if len(os.environ["LACA_CHATBOT_SEGREDO"]) < 32:
+    if not os.getenv("ZENVIA_API_TOKEN") or len(os.getenv("LACA_CHATBOT_SEGREDO", "")) < 32:
         return None
     piloto = {x.strip() for x in os.getenv("LACA_CHATBOT_TELEFONES_PILOTO", "").split(",") if x.strip()}
     if telefone not in piloto:
         return None
     try:
         canal = json.loads(os.getenv("LACA_CHATBOT_CANAIS", "{}"))[remetente]
+        if not isinstance(canal, dict):
+            return None
+        modo = os.getenv("LACA_CHATBOT_MODO", "documentos")
+        if modo == "menu":
+            return {"modo": "menu"}
+        if modo != "documentos":
+            return None
+        if not all(os.getenv(k) for k in ("LACA_CHATBOT_SMTP_HOST", "LACA_CHATBOT_SMTP_USUARIO",
+                                          "LACA_CHATBOT_SMTP_SENHA", "LACA_CHATBOT_PDF_HOSTS")):
+            return None
         if all(type(canal[k]) is int and canal[k] > 0 for k in ("empresa", "centro")):
             return canal
     except (ValueError, TypeError, KeyError):
@@ -219,7 +227,12 @@ def responder(remetente: str, telefone: str, evento: str, conteudo: dict):
 def avancar(chave: str, estado: dict, entrada: str, telefone: str, canal: dict) -> tuple[dict, dict]:
     etapa = estado.get("etapa")
     if entrada == "menu":
-        return {"etapa": "menu", "consultas": estado.get("consultas", 0)}, texto(MENU)
+        menu = MENU
+        if canal.get("modo") == "menu":
+            menu += "\n\nEstamos testando o menu. Os documentos ainda não estão disponíveis."
+        return {"etapa": "menu", "consultas": estado.get("consultas", 0)}, texto(menu)
+    if canal.get("modo") == "menu":
+        return {"etapa": "menu"}, texto("Opção recebida. Neste teste, o menu funciona sem consultar documentos do Sienge.\n\n" + MENU)
     if etapa == "menu":
         if entrada not in DOCUMENTOS:
             return estado, texto(MENU)
