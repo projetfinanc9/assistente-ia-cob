@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { ClipboardList, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,7 +19,7 @@ type Opcoes = {
   agendamento?: boolean;
   remetentes: { id: string; nome: string; modelos: Modelo[] }[];
 };
-type Resultado = { id: string; status: string; detalhe: string | null };
+type Resultado = { id: string; status: string; detalhe: string | null; boleto?: { titulo: string; parcela: string } };
 type Agendamento = {
   id: string; agendado_em: string; status: string; quantidade: number; nome_modelo: string;
   resumo: Record<string, number> | null;
@@ -44,7 +44,8 @@ const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const formatarData = (data: string) => data.split("-").reverse().join("/");
 const normalizar = (texto: string) => texto.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{Diacritic}/gu, "");
-const chaveParcela = (item: Parcela) => `${item.titulo}/${item.parcela}`;
+const chaveParcela = (item: Pick<Parcela, "titulo" | "parcela">) => `${item.titulo}/${item.parcela}`;
+const chaveResultado = (resultado: Resultado) => resultado.boleto ? `${resultado.id}/${chaveParcela(resultado.boleto)}` : resultado.id;
 const avisoPadrao = "Agradecemos a sua mensagem. Este número é usado para avisos de cobrança. Para dúvidas ou segunda via de boleto, entre em contato com o Financeiro.";
 
 export default function CobrancaConfig({ inadimplencia = false }: { inadimplencia?: boolean }) {
@@ -69,7 +70,8 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const [enviando, setEnviando] = useState(false);
   const [resultados, setResultados] = useState<Resultado[]>([]);
   const [erroEnvio, setErroEnvio] = useState("");
-  const [parcelasEscolhidas, setParcelasEscolhidas] = useState<Record<string, string>>({});
+  const [parcelasEscolhidas, setParcelasEscolhidas] = useState<Record<string, string[]>>({});
+  const [expandidos, setExpandidos] = useState(new Set<string>());
   const [boletosValidados, setBoletosValidados] = useState<Resultado[]>([]);
   const [validandoBoletos, setValidandoBoletos] = useState(false);
   const [envioIniciado, setEnvioIniciado] = useState(false);
@@ -86,7 +88,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const modelos = modelosDoRemetente.filter(item => !inadimplencia || item.boleto_dias == null);
   const diasBoleto = modelos.find(item => item.id === modelo)?.boleto_dias;
   const comBoleto = diasBoleto != null;
-  const diaEnvio = agendar ? horario.slice(0, 10) : opcoes?.hoje;
+  const diaEnvio = revisar && agendar ? horario.slice(0, 10) : opcoes?.hoje;
   const vencimentoBoleto = diasBoleto != null && diaEnvio
     ? new Date(Date.parse(diaEnvio) + diasBoleto * 86_400_000).toISOString().slice(0, 10)
     : "";
@@ -99,7 +101,9 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const selecao = (clientes ?? []).filter(({ id }) => selecionados.has(id));
   const totalSelecionado = selecao.reduce((total, cliente) => total + Number(cliente.saldo), 0);
   const todosVisiveis = visiveis.length > 0 && visiveis.every(({ id }) => selecionados.has(id));
-  const boletosProntos = boletosValidados.length === selecao.length &&
+  const totalEnvios = comBoleto ? selecao.reduce((soma, cliente) => soma + parcelasEscolhidasDoCliente(cliente).length, 0) : selecao.length;
+  const todosComParcela = selecao.every(cliente => parcelasEscolhidasDoCliente(cliente).length > 0);
+  const boletosProntos = todosComParcela && boletosValidados.length === totalEnvios &&
     boletosValidados.every(item => item.status === "disponivel");
 
   useEffect(() => {
@@ -133,23 +137,37 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     }
   }
 
+  function estaMarcada(cliente: Cliente, parcela: Parcela) {
+    return parcelasEscolhidasDoCliente(cliente).some(item => chaveParcela(item) === chaveParcela(parcela));
+  }
+
   function parcelasElegiveis(cliente: Cliente) {
     return cliente.parcelas.filter(item => item.vencimento === vencimentoBoleto);
   }
 
-  function parcelaEscolhida(cliente: Cliente) {
+  function parcelasEscolhidasDoCliente(cliente: Cliente) {
     const elegiveis = parcelasElegiveis(cliente);
-    if (elegiveis.length === 1) return elegiveis[0];
-    return elegiveis.find(item => chaveParcela(item) === parcelasEscolhidas[cliente.id]);
+    if (elegiveis.length === 1) return elegiveis;
+    return elegiveis.filter(item => parcelasEscolhidas[cliente.id]?.includes(chaveParcela(item)));
   }
 
-  function dadosDestinatario(cliente: Cliente) {
-    const boleto = comBoleto ? parcelaEscolhida(cliente) : undefined;
-    return {
-      id: cliente.id,
-      versao: cliente.versao,
-      boleto: boleto && { titulo: boleto.titulo, parcela: boleto.parcela },
-    };
+  function marcarParcela(cliente: Cliente, parcela: Parcela, marcado: boolean) {
+    const chave = chaveParcela(parcela);
+    setParcelasEscolhidas(anteriores => {
+      const lista = new Set(anteriores[cliente.id] ?? []);
+      if (marcado) lista.add(chave);
+      else lista.delete(chave);
+      return { ...anteriores, [cliente.id]: [...lista] };
+    });
+    setBoletosValidados([]);
+    setErroEnvio("");
+  }
+
+  function dadosDestinatario(cliente: Cliente, concluidos: Set<string> = new Set()) {
+    const boletos = comBoleto ? parcelasEscolhidasDoCliente(cliente)
+      .filter(item => !concluidos.has(`${cliente.id}/${chaveParcela(item)}`))
+      .map(({ titulo, parcela }) => ({ titulo, parcela })) : undefined;
+    return { id: cliente.id, versao: cliente.versao, boletos };
   }
 
   function selecionar(ids: string[], marcado: boolean) {
@@ -229,6 +247,8 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         return;
       }
       setClientes(await resposta.json());
+      setParcelasEscolhidas({});
+      setExpandidos(new Set());
       setConsulta(selecionada);
       const catalogo = await fetch(`${apiUrl}/zenvia/cobranca-manual/opcoes`, { headers, cache: "no-store" });
       if (catalogo.ok) {
@@ -253,7 +273,6 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     setResultados([]);
     setErroEnvio("");
     setChaveEnvio("");
-    setParcelasEscolhidas({});
     setBoletosValidados([]);
     setEnvioIniciado(false);
     setResponderAutomaticamente(false);
@@ -265,7 +284,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   }
 
   async function validarBoletos() {
-    if (!consulta || !comBoleto || validandoBoletos || selecao.some(cliente => !parcelaEscolhida(cliente))) return;
+    if (!consulta || !comBoleto || validandoBoletos || !todosComParcela) return;
     const { chave, ...filtros } = consulta;
     setValidandoBoletos(true);
     setBoletosValidados([]);
@@ -276,7 +295,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/boletos/validar`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Zenvia-Preview-Key": chave },
-          body: JSON.stringify({ ...filtros, id: lote, remetente, modelo, clientes: selecao.slice(i, i + 5).map(dadosDestinatario) }),
+          body: JSON.stringify({ ...filtros, id: lote, remetente, modelo, clientes: selecao.slice(i, i + 5).map(cliente => dadosDestinatario(cliente)) }),
         });
         const dados = await resposta.json();
         if (!resposta.ok) {
@@ -297,12 +316,13 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   async function enviarSelecionados(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!consulta || !modelo || !remetente || enviando || !opcoes?.habilitado || !chaveEnvio) return;
-    if (comBoleto && (agendar ? selecao.some(cliente => !parcelaEscolhida(cliente)) : !boletosProntos)) return;
+    if (comBoleto && (agendar ? !todosComParcela : !boletosProntos)) return;
     if (agendar && (!horario || inadimplencia || avisoAgendamento)) return;
     if (responderAutomaticamente && (!opcoes.resposta_automatica || !textoResposta.trim())) return;
     const { chave, ...filtros } = consulta;
-    const concluidos = new Set(resultados.map(({ id }) => id));
-    const pendentes = selecao.filter(({ id }) => !concluidos.has(id));
+    const concluidos = new Set(resultados.map(chaveResultado));
+    const pendentes = selecao.map(cliente => dadosDestinatario(cliente, concluidos))
+      .filter(item => comBoleto ? item.boletos?.length : !concluidos.has(item.id));
     const headers = {
       "Content-Type": "application/json",
       "X-Zenvia-Preview-Key": chave,
@@ -317,7 +337,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
           method: "POST",
           headers,
           body: JSON.stringify({
-            ...filtros, id: lote, remetente, modelo, clientes: selecao.map(dadosDestinatario),
+            ...filtros, id: lote, remetente, modelo, clientes: selecao.map(cliente => dadosDestinatario(cliente)),
             agendado_em: `${horario}:00-03:00`,
             resposta_automatica: responderAutomaticamente ? textoResposta.trim() : undefined,
           }),
@@ -333,7 +353,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         return;
       }
       for (let i = 0; i < pendentes.length; i += 5) {
-        const clientes = pendentes.slice(i, i + 5).map(dadosDestinatario);
+        const clientes = pendentes.slice(i, i + 5);
         const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/enviar`, {
           method: "POST",
           headers,
@@ -419,7 +439,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                 <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                   <div>
                     <p>{dataEnvio.format(new Date(item.agendado_em))} · {item.nome_modelo}</p>
-                    <p className="text-muted-foreground">{item.quantidade} cliente(s) · {statusAgendamento[item.status] ?? item.status}
+                    <p className="text-muted-foreground">{item.quantidade} mensagem(ns) · {statusAgendamento[item.status] ?? item.status}
                       {item.resumo && ` · ${item.resumo.aceito} aceito(s) pela Zenvia`}
                     </p>
                   </div>
@@ -519,7 +539,8 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                 </TableHeader>
                 <TableBody>
                   {visiveis.map((cliente) => (
-                    <TableRow key={cliente.id} data-state={selecionados.has(cliente.id) ? "selected" : undefined}>
+                    <Fragment key={cliente.id}>
+                    <TableRow data-state={selecionados.has(cliente.id) ? "selected" : undefined}>
                       <TableCell>
                         <Checkbox aria-label={`Selecionar ${cliente.nome}, código ${cliente.id}`}
                           checked={selecionados.has(cliente.id)}
@@ -527,9 +548,44 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                       </TableCell>
                       <TableCell className="font-medium">{cliente.nome} <span className="text-muted-foreground">#{cliente.id}</span></TableCell>
                       {inadimplencia && <TableCell>{[...new Set(cliente.parcelas.map(item => item.titulo))].join(", ")}</TableCell>}
-                      <TableCell>{cliente.parcelas.length}</TableCell>
+                      <TableCell>
+                        {!inadimplencia ? <Button type="button" size="sm" variant="ghost"
+                          aria-expanded={expandidos.has(cliente.id)}
+                          onClick={() => setExpandidos(anteriores => {
+                            const ids = new Set(anteriores);
+                            if (ids.has(cliente.id)) ids.delete(cliente.id);
+                            else ids.add(cliente.id);
+                            return ids;
+                          })}>
+                          {cliente.parcelas.length} · {expandidos.has(cliente.id) ? "Ocultar" : "Ver parcelas"}
+                        </Button> : cliente.parcelas.length}
+                      </TableCell>
                       <TableCell>{moeda.format(Number(cliente.saldo))}</TableCell>
                     </TableRow>
+                    {!inadimplencia && expandidos.has(cliente.id) && (
+                      <TableRow><TableCell colSpan={4} className="bg-muted/30">
+                        <ul className="space-y-2">
+                          {cliente.parcelas.map(item => (
+                            <li key={chaveParcela(item)} className="flex flex-wrap gap-x-4 gap-y-1">
+                              {comBoleto && item.vencimento === vencimentoBoleto && (
+                                <input type="checkbox" className="accent-primary"
+                                  aria-label={`Selecionar boleto do título ${item.titulo}, parcela ${item.parcela}`}
+                                  checked={selecionados.has(cliente.id) && estaMarcada(cliente, item)}
+                                  disabled={selecionados.has(cliente.id) && parcelasElegiveis(cliente).length === 1}
+                                  onChange={event => {
+                                    if (event.target.checked) selecionar([cliente.id], true);
+                                    marcarParcela(cliente, item, event.target.checked);
+                                  }} />
+                              )}
+                              <span>Título {item.titulo} · Parcela {item.parcela}</span>
+                              <span>{formatarData(item.vencimento)}</span>
+                              <strong>{moeda.format(Number(item.saldo))}</strong>
+                            </li>
+                          ))}
+                        </ul>
+                      </TableCell></TableRow>
+                    )}
+                    </Fragment>
                   ))}
                 </TableBody>
               </Table>
@@ -613,7 +669,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
           )}
           {comBoleto && vencimentoBoleto && (
             <p className="text-sm text-muted-foreground">
-              Selecione os boletos com vencimento em {formatarData(vencimentoBoleto)}. O texto deste modelo informa que o boleto também foi enviado por e-mail.
+              Cada boleto marcado gera uma mensagem com um PDF. Selecione os boletos com vencimento em {formatarData(vencimentoBoleto)}. O texto deste modelo informa que o boleto também foi enviado por e-mail.
             </p>
           )}
           <ul className="divide-y">
@@ -623,34 +679,29 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                 {comBoleto ? (
                   <div className="mt-2 space-y-1">
                     {parcelasElegiveis(cliente).length ? (
-                      <>
-                        <Label htmlFor={`boleto-${cliente.id}`}>Parcela do boleto</Label>
-                        <select
-                          id={`boleto-${cliente.id}`}
-                          className="w-full rounded-md border bg-background p-2 text-sm"
-                          value={parcelasElegiveis(cliente).length === 1
-                            ? chaveParcela(parcelasElegiveis(cliente)[0])
-                            : parcelasEscolhidas[cliente.id] ?? ""}
-                          disabled={envioIniciado || validandoBoletos}
-                          onChange={(event) => {
-                            setParcelasEscolhidas({ ...parcelasEscolhidas, [cliente.id]: event.target.value });
-                            setBoletosValidados([]);
-                            setErroEnvio("");
-                          }}
-                        >
-                          <option value="">Escolher parcela</option>
-                          {parcelasElegiveis(cliente).map(item => (
-                            <option key={chaveParcela(item)} value={chaveParcela(item)}>
-                              Título {item.titulo}, parcela {item.parcela} · {moeda.format(Number(item.saldo))}
-                            </option>
-                          ))}
-                        </select>
-                      </>
+                      <fieldset className="space-y-2">
+                        <legend className="text-sm font-medium">Boletos a enviar</legend>
+                        {parcelasElegiveis(cliente).map(item => (
+                          <label key={chaveParcela(item)} className="flex items-start gap-2 rounded border p-2 text-sm">
+                            <input type="checkbox" className="mt-1 accent-primary"
+                              checked={estaMarcada(cliente, item)}
+                              disabled={envioIniciado || validandoBoletos || parcelasElegiveis(cliente).length === 1}
+                              onChange={event => marcarParcela(cliente, item, event.target.checked)} />
+                            <span>Título {item.titulo} · Parcela {item.parcela} · {moeda.format(Number(item.saldo))}</span>
+                          </label>
+                        ))}
+                      </fieldset>
                     ) : <p className="text-sm text-destructive">{vencimentoBoleto
                       ? "Nenhuma parcela vence nessa data. Retire este cliente da seleção."
                       : "Escolha a data e hora do envio para selecionar a parcela."}</p>}
+                    {parcelasEscolhidasDoCliente(cliente).length > 0 && (
+                      <p className="text-sm text-muted-foreground">
+                        {parcelasEscolhidasDoCliente(cliente).length} para envio · {cliente.parcelas.length - parcelasEscolhidasDoCliente(cliente).length} fora deste envio
+                      </p>
+                    )}
                     {boletosValidados.filter(item => item.id === cliente.id).map(item => (
-                      <p key={item.id} className={item.detalhe ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+                      <p key={chaveResultado(item)} className={item.detalhe ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+                        {item.boleto && `Título ${item.boleto.titulo}, parcela ${item.boleto.parcela} · `}
                         {item.detalhe || "Segunda via disponível no Sienge"}
                       </p>
                     ))}
@@ -701,18 +752,19 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={validandoBoletos || selecao.some(cliente => !parcelaEscolhida(cliente))}
+                  disabled={validandoBoletos || !todosComParcela}
                   onClick={validarBoletos}
                 >
                   {validandoBoletos ? "Conferindo boletos…" : "Conferir boletos no Sienge"}
                 </Button>
               )}
+              {comBoleto && <p className="text-sm font-medium">{totalEnvios} mensagem(ns) com boleto na seleção.</p>}
               {agendar && !avisoAgendamento && <p className="text-sm text-muted-foreground">
                 As parcelas serão conferidas no Sienge no horário marcado.
               </p>}
               {avisoAgendamento && <p role="status" className="text-sm font-medium">{avisoAgendamento}</p>}
-              {!avisoAgendamento && resultados.length < selecao.length && (agendar
-                ? horario && (!comBoleto || selecao.every(cliente => parcelaEscolhida(cliente)))
+              {!avisoAgendamento && resultados.length < totalEnvios && (agendar
+                ? horario && (!comBoleto || todosComParcela)
                 : !comBoleto || boletosProntos) && (
                 <>
                   <Label htmlFor="chave-envio">Chave de autorização de envio</Label>
@@ -728,8 +780,10 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
               {resultados.length > 0 && (
                 <ul className="space-y-1 text-sm" aria-label="Resultado dos envios">
                   {resultados.map(item => (
-                    <li key={item.id}>
-                      {selecao.find(cliente => cliente.id === item.id)?.nome} · {statusEnvio[item.status] ?? item.status}
+                    <li key={chaveResultado(item)}>
+                      {selecao.find(cliente => cliente.id === item.id)?.nome}
+                      {item.boleto && ` · Título ${item.boleto.titulo}, parcela ${item.boleto.parcela}`}
+                      {" · "}{statusEnvio[item.status] ?? item.status}
                       {item.detalhe && ` · ${item.detalhe}`}
                     </li>
                   ))}
