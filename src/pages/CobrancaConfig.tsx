@@ -16,9 +16,21 @@ type Opcoes = {
   habilitado: boolean;
   hoje?: string;
   resposta_automatica?: boolean;
+  agendamento?: boolean;
   remetentes: { id: string; nome: string; modelos: Modelo[] }[];
 };
 type Resultado = { id: string; status: string; detalhe: string | null };
+type Agendamento = {
+  id: string; agendado_em: string; status: string; quantidade: number; nome_modelo: string;
+  resumo: Record<string, number> | null;
+};
+const statusAgendamento: Record<string, string> = {
+  pendente: "Aguardando horário", processando: "Processando", concluido: "Concluído",
+  cancelado: "Cancelado", expirado: "Expirado", conferir: "Conferir histórico",
+};
+const dataEnvio = new Intl.DateTimeFormat("pt-BR", {
+  dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo",
+});
 type FiltrosConsulta =
   { origem: "inadimplencia"; empresa?: number; centro_custo?: number } |
   { origem: "cobranca"; centro_custo: number; inicio: string; fim: string; apenas_vencidas: boolean };
@@ -63,12 +75,20 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const [envioIniciado, setEnvioIniciado] = useState(false);
   const [responderAutomaticamente, setResponderAutomaticamente] = useState(false);
   const [textoResposta, setTextoResposta] = useState(avisoPadrao);
+  const [agendar, setAgendar] = useState(false);
+  const [horario, setHorario] = useState("");
+  const [avisoAgendamento, setAvisoAgendamento] = useState("");
+  const [agendamentos, setAgendamentos] = useState<Agendamento[] | null>(null);
+  const [gerenciando, setGerenciando] = useState(false);
+  const [chaveCancelar, setChaveCancelar] = useState("");
+  const [erroAgendamentos, setErroAgendamentos] = useState("");
   const modelosDoRemetente = opcoes?.remetentes.find(item => item.id === remetente)?.modelos ?? [];
   const modelos = modelosDoRemetente.filter(item => !inadimplencia || item.boleto_dias == null);
   const diasBoleto = modelos.find(item => item.id === modelo)?.boleto_dias;
   const comBoleto = diasBoleto != null;
-  const vencimentoBoleto = diasBoleto != null && opcoes?.hoje
-    ? new Date(Date.parse(opcoes.hoje) + diasBoleto * 86_400_000).toISOString().slice(0, 10)
+  const diaEnvio = agendar ? horario.slice(0, 10) : opcoes?.hoje;
+  const vencimentoBoleto = diasBoleto != null && diaEnvio
+    ? new Date(Date.parse(diaEnvio) + diasBoleto * 86_400_000).toISOString().slice(0, 10)
     : "";
 
   const visiveis = (clientes ?? []).filter((cliente) => {
@@ -238,6 +258,9 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     setEnvioIniciado(false);
     setResponderAutomaticamente(false);
     setTextoResposta(avisoPadrao);
+    setAgendar(false);
+    setHorario("");
+    setAvisoAgendamento("");
     setRevisar(true);
   }
 
@@ -274,7 +297,8 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   async function enviarSelecionados(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!consulta || !modelo || !remetente || enviando || !opcoes?.habilitado || !chaveEnvio) return;
-    if (comBoleto && !boletosProntos) return;
+    if (comBoleto && (agendar ? selecao.some(cliente => !parcelaEscolhida(cliente)) : !boletosProntos)) return;
+    if (agendar && (!horario || inadimplencia || avisoAgendamento)) return;
     if (responderAutomaticamente && (!opcoes.resposta_automatica || !textoResposta.trim())) return;
     const { chave, ...filtros } = consulta;
     const concluidos = new Set(resultados.map(({ id }) => id));
@@ -288,6 +312,26 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     setEnvioIniciado(true);
     setErroEnvio("");
     try {
+      if (agendar) {
+        const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/agendamentos`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            ...filtros, id: lote, remetente, modelo, clientes: selecao.map(dadosDestinatario),
+            agendado_em: `${horario}:00-03:00`,
+            resposta_automatica: responderAutomaticamente ? textoResposta.trim() : undefined,
+          }),
+        });
+        const dados = await resposta.json();
+        if (!resposta.ok) {
+          setErroEnvio(typeof dados.detail === "string" ? dados.detail : "Não foi possível agendar o envio.");
+          return;
+        }
+        setAvisoAgendamento(`Agendamento registrado para ${dataEnvio.format(new Date(dados.agendado_em))}.`);
+        setChaveEnvio("");
+        setAgendamentos(null);
+        return;
+      }
       for (let i = 0; i < pendentes.length; i += 5) {
         const clientes = pendentes.slice(i, i + 5).map(dadosDestinatario);
         const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/enviar`, {
@@ -311,9 +355,36 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
       }
       setChaveEnvio("");
     } catch {
-      setErroEnvio("O envio foi interrompido. Retome o mesmo lote para conferir os envios já registrados.");
+      setErroEnvio(agendar ? "Não foi possível confirmar. Tente de novo neste mesmo lote ou confira Agendamentos."
+        : "O envio foi interrompido. Retome o mesmo lote para conferir os envios já registrados.");
     } finally {
       setEnviando(false);
+    }
+  }
+
+  async function carregarAgendamentos(cancelarId?: string) {
+    if (!chaveConsulta || gerenciando) return;
+    setGerenciando(true);
+    setErroAgendamentos("");
+    const headers = { "X-Zenvia-Preview-Key": chaveConsulta, "X-Zenvia-Send-Key": chaveCancelar };
+    const url = `${apiUrl}/zenvia/cobranca-manual/agendamentos`;
+    try {
+      if (cancelarId) {
+        const cancelamento = await fetch(`${url}/${cancelarId}`, { method: "DELETE", headers });
+        if (!cancelamento.ok) {
+          const dados = await cancelamento.json();
+          setErroAgendamentos(dados.detail ?? "Não foi possível confirmar o cancelamento.");
+        } else {
+          setChaveCancelar("");
+        }
+      }
+      const resposta = await fetch(url, { headers, cache: "no-store" });
+      if (!resposta.ok) throw new Error("O histórico de agendamentos está indisponível.");
+      setAgendamentos(await resposta.json());
+    } catch {
+      setErroAgendamentos("Não foi possível consultar os agendamentos.");
+    } finally {
+      setGerenciando(false);
     }
   }
 
@@ -326,6 +397,42 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
             : "Consulte as parcelas em aberto no Sienge e escolha os clientes da cobrança."}
         </p>
       </header>
+
+      {!inadimplencia && opcoes?.agendamento && chaveConsulta && (
+        <Card>
+          <CardHeader><CardTitle>Agendamentos da cobrança</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            <Button type="button" variant="outline" disabled={gerenciando} onClick={() => carregarAgendamentos()}>
+              {agendamentos ? "Atualizar agendamentos" : "Ver agendamentos"}
+            </Button>
+            {erroAgendamentos && <p role="alert" className="text-sm text-destructive">{erroAgendamentos}</p>}
+            {agendamentos?.length === 0 && <p className="text-sm text-muted-foreground">Nenhum agendamento.</p>}
+            {agendamentos?.some(item => item.status === "pendente") && (
+              <div className="max-w-sm space-y-1">
+                <Label htmlFor="chave-cancelar">Chave de envio para cancelar</Label>
+                <Input id="chave-cancelar" type="password" autoComplete="off" value={chaveCancelar}
+                  onChange={event => setChaveCancelar(event.target.value)} disabled={gerenciando} />
+              </div>
+            )}
+            {agendamentos && <ul className="divide-y">
+              {agendamentos.map(item => (
+                <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <div>
+                    <p>{dataEnvio.format(new Date(item.agendado_em))} · {item.nome_modelo}</p>
+                    <p className="text-muted-foreground">{item.quantidade} cliente(s) · {statusAgendamento[item.status] ?? item.status}
+                      {item.resumo && ` · ${item.resumo.aceito} aceito(s) pela Zenvia`}
+                    </p>
+                  </div>
+                  {item.status === "pendente" && (
+                    <Button type="button" variant="outline" disabled={!chaveCancelar || gerenciando}
+                      onClick={() => carregarAgendamentos(item.id)}>Cancelar agendamento</Button>
+                  )}
+                </li>
+              ))}
+            </ul>}
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader><CardTitle>{inadimplencia ? "Consultar títulos inadimplentes" : "Consultar clientes"}</CardTitle></CardHeader>
@@ -481,7 +588,30 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
               {remetente && modelo && ` Remetente: ${opcoes?.remetentes.find(item => item.id === remetente)?.nome}. Modelo: ${modelos.find(item => item.id === modelo)?.nome}.`}
             </DialogDescription>
           </DialogHeader>
-          {comBoleto && (
+          {!inadimplencia && opcoes?.agendamento && (
+            <div className="space-y-2">
+              <Label className="flex items-center gap-2">
+                <input type="checkbox" checked={agendar} disabled={envioIniciado}
+                  onChange={(event) => {
+                    setAgendar(event.target.checked);
+                    setParcelasEscolhidas({});
+                    setBoletosValidados([]);
+                    setErroEnvio("");
+                  }} />
+                Agendar envio
+              </Label>
+              {agendar && <>
+                <Label htmlFor="data-envio">Data e hora do envio (horário de Brasília)</Label>
+                <Input id="data-envio" type="datetime-local" value={horario} disabled={envioIniciado}
+                  onChange={(event) => {
+                    setHorario(event.target.value);
+                    setParcelasEscolhidas({});
+                    setErroEnvio("");
+                  }} />
+              </>}
+            </div>
+          )}
+          {comBoleto && vencimentoBoleto && (
             <p className="text-sm text-muted-foreground">
               Selecione os boletos com vencimento em {formatarData(vencimentoBoleto)}. O texto deste modelo informa que o boleto também foi enviado por e-mail.
             </p>
@@ -516,7 +646,9 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                           ))}
                         </select>
                       </>
-                    ) : <p className="text-sm text-destructive">Nenhuma parcela vence nessa data. Retire este cliente da seleção.</p>}
+                    ) : <p className="text-sm text-destructive">{vencimentoBoleto
+                      ? "Nenhuma parcela vence nessa data. Retire este cliente da seleção."
+                      : "Escolha a data e hora do envio para selecionar a parcela."}</p>}
                     {boletosValidados.filter(item => item.id === cliente.id).map(item => (
                       <p key={item.id} className={item.detalhe ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
                         {item.detalhe || "Segunda via disponível no Sienge"}
@@ -565,7 +697,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                   )}
                 </div>
               )}
-              {comBoleto && !envioIniciado && (
+              {comBoleto && !agendar && !envioIniciado && (
                 <Button
                   type="button"
                   variant="outline"
@@ -575,13 +707,20 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                   {validandoBoletos ? "Conferindo boletos…" : "Conferir boletos no Sienge"}
                 </Button>
               )}
-              {resultados.length < selecao.length && (!comBoleto || boletosProntos) && (
+              {agendar && !avisoAgendamento && <p className="text-sm text-muted-foreground">
+                As parcelas serão conferidas no Sienge no horário marcado.
+              </p>}
+              {avisoAgendamento && <p role="status" className="text-sm font-medium">{avisoAgendamento}</p>}
+              {!avisoAgendamento && resultados.length < selecao.length && (agendar
+                ? horario && (!comBoleto || selecao.every(cliente => parcelaEscolhida(cliente)))
+                : !comBoleto || boletosProntos) && (
                 <>
                   <Label htmlFor="chave-envio">Chave de autorização de envio</Label>
                   <Input id="chave-envio" type="password" autoComplete="off" required value={chaveEnvio}
                     disabled={enviando} onChange={(event) => setChaveEnvio(event.target.value)} />
                   <Button type="submit" disabled={enviando || (responderAutomaticamente && !textoResposta.trim())}>
-                    {enviando ? "Enviando…" : erroEnvio ? "Retomar o mesmo lote" : "Confirmar envio pela Zenvia"}
+                    {agendar ? (enviando ? "Agendando…" : "Confirmar agendamento")
+                      : enviando ? "Enviando…" : erroEnvio ? "Retomar o mesmo lote" : "Confirmar envio pela Zenvia"}
                   </Button>
                 </>
               )}
