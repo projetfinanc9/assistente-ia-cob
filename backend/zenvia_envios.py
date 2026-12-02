@@ -1,10 +1,11 @@
 """Envios de cobrança iniciados manualmente no painel."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 from hmac import compare_digest
 import json
+import logging
 import os
 import re
 from typing import Annotated, Literal
@@ -12,18 +13,22 @@ from urllib.parse import quote, urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response
 from httpx import HTTPError
 from postgrest.exceptions import APIError
-from pydantic import BaseModel, Field, StringConstraints, ValidationError
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, ValidationError
 import requests
 
+from zenvia_boleto_pdf import link_com_nome, router as pdf_router
 from zenvia_piloto import RespostaZenvia, autorizar_previa, enviar_template, listar_clientes_cobranca, listar_clientes_inadimplencia
 from zenvia_respostas import router as respostas_router, webhook_configurado
 
 router = APIRouter(prefix="/zenvia/cobranca-manual", tags=["Cobrança manual"])
 router.include_router(respostas_router)
+router.include_router(pdf_router)
 TABELA = "zenvia_envios_manuais"
+AGENDAMENTOS = "zenvia_agendamentos"
+log = logging.getLogger(__name__)
 SegredoEnvio = Annotated[str | None, Header(alias="X-Zenvia-Send-Key")]
 IdSienge = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,19}$")]
 FUSO_COBRANCA = ZoneInfo("America/Sao_Paulo")
@@ -78,6 +83,12 @@ class Lote(BaseModel):
     resposta_automatica: str | None = Field(default=None, min_length=1, max_length=1000)
 
 
+class Agendamento(Lote):
+    origem: Literal["cobranca"] = "cobranca"
+    clientes: list[Destinatario] = Field(min_length=1)
+    agendado_em: AwareDatetime
+
+
 class BuscaHistorico(BaseModel):
     pagina: int = Field(default=1, ge=1)
     busca: str = Field(default="", max_length=120)
@@ -103,6 +114,7 @@ def opcoes(response: Response):
     )))
     return {
         "habilitado": habilitado,
+        "agendamento": habilitado and agendamento_habilitado(),
         "resposta_automatica": webhook_configurado(),
         "remetentes": catalogo.remetentes if catalogo else [],
         "hoje": datetime.now(FUSO_COBRANCA).date(),
@@ -296,9 +308,7 @@ class BoletoIndisponivel(ValueError):
     pass
 
 
-def preparar_boleto(destino: Destinatario, cliente: dict, dias: int, dia: str) -> tuple[dict, str]:
-    from sienge.sienge_config import BASE_URL, json_headers
-
+def selecionar_parcela_boleto(destino: Destinatario, cliente: dict, dias: int, dia: str) -> dict:
     escolha = destino.boleto
     if escolha is None:
         raise BoletoIndisponivel("Selecione a parcela do boleto.")
@@ -309,6 +319,16 @@ def preparar_boleto(destino: Destinatario, cliente: dict, dias: int, dia: str) -
     vencimento = date.fromisoformat(dia) + timedelta(days=dias)
     if parcela["vencimento"] != vencimento.isoformat():
         raise BoletoIndisponivel(f"Este modelo exige vencimento em {vencimento:%d/%m/%Y}.")
+
+    return parcela
+
+
+def preparar_boleto(destino: Destinatario, cliente: dict, dias: int, dia: str) -> tuple[dict, str]:
+    from sienge.sienge_config import BASE_URL, json_headers
+
+    parcela = selecionar_parcela_boleto(destino, cliente, dias, dia)
+    escolha = destino.boleto
+    assert escolha is not None
 
     try:
         resposta = requests.get(
@@ -428,7 +448,7 @@ def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, 
         "anexo": destino.boleto.model_dump() if link is not None and destino.boleto else None,
     }
     if link is not None:
-        campos["documentUrl"] = link
+        campos["documentUrl"] = link_com_nome(link, parcela["titulo"], parcela["parcela"])
 
     try:
         db.table(TABELA).insert(registro).execute()
@@ -452,33 +472,167 @@ def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, 
     return resposta_cliente(id_cliente, status, detalhe)
 
 
-@router.post("/enviar", dependencies=[Depends(autorizar_previa)])
-def enviar(lote: Lote, chave_envio: SegredoEnvio = None):
+def agendamento_habilitado() -> bool:
+    return len(os.getenv("ZENVIA_AGENDAMENTO_CHAVE", "")) >= 32
+
+
+def verificar_chave_envio(chave_envio: str | None):
     esperada = os.getenv("ZENVIA_SEND_KEY")
-    token = os.getenv("ZENVIA_API_TOKEN")
-    catalogo = ler_catalogo()
-    if not esperada or not token or not catalogo or not os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
+    if not esperada:
         raise HTTPException(503, "O envio pela Zenvia ainda não foi configurado.")
     if not chave_envio or not compare_digest(chave_envio.encode(), esperada.encode()):
         raise HTTPException(401, "Chave de envio inválida.")
+
+
+def contexto_envio(lote: Lote):
+    token = os.getenv("ZENVIA_API_TOKEN")
+    catalogo = ler_catalogo()
+    if not token or not catalogo:
+        raise HTTPException(503, "O envio pela Zenvia ainda não foi configurado.")
     if lote.resposta_automatica is not None:
         if not lote.resposta_automatica.strip():
             raise HTTPException(422, "Escreva o texto da resposta automática.")
         if not webhook_configurado():
             raise HTTPException(503, "A resposta automática da Zenvia está indisponível.")
-    modelo = selecionar_modelo(lote, catalogo)
+    return banco_agendamentos(), selecionar_modelo(lote, catalogo), token
 
+
+def banco_agendamentos():
     from supabase_client import supabase
 
-    if supabase is None:
+    if supabase is None or not os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
         raise HTTPException(503, "O registro de envios está indisponível.")
+    return supabase
+
+
+def enviar_lote(supabase, lote: Lote, modelo: Modelo, token: str, dia: str, progresso=None):
     clientes = consultar_clientes_do_lote(lote)
-    dia = datetime.now(FUSO_COBRANCA).date().isoformat()
     texto_template = consultar_texto_template(token, modelo.id)
     try:
-        return {"resultados": [
-            enviar_cliente(supabase, lote, destino, clientes.get(destino.id), modelo, token, dia, texto_template)
-            for destino in lote.clientes
-        ]}
+        resultados = []
+        for indice, destino in enumerate(lote.clientes):
+            if progresso and indice % 5 == 0:
+                progresso()
+            resultados.append(enviar_cliente(
+                supabase, lote, destino, clientes.get(destino.id), modelo, token, dia, texto_template
+            ))
+        return {"resultados": resultados}
     except (APIError, requests.RequestException):
         raise HTTPException(503, "O registro de envios falhou. Consulte o lote antes de repetir.") from None
+
+
+@router.post("/enviar", dependencies=[Depends(autorizar_previa)])
+def enviar(lote: Lote, chave_envio: SegredoEnvio = None):
+    verificar_chave_envio(chave_envio)
+    db, modelo, token = contexto_envio(lote)
+    return enviar_lote(db, lote, modelo, token, datetime.now(FUSO_COBRANCA).date().isoformat())
+
+
+def instancia_sienge() -> str:
+    from sienge.sienge_config import subdominio
+
+    return subdominio.strip().casefold()
+
+
+@router.post("/agendamentos", status_code=201, dependencies=[Depends(autorizar_previa)])
+def agendar(lote: Agendamento, chave_envio: SegredoEnvio = None):
+    if not agendamento_habilitado():
+        raise HTTPException(503, "O agendamento ainda não foi configurado.")
+    verificar_chave_envio(chave_envio)
+    db, modelo, _ = contexto_envio(lote)
+    if lote.centro_custo is None or lote.inicio is None or lote.fim is None or not 0 <= (lote.fim - lote.inicio).days < 31:
+        raise HTTPException(422, "Informe o centro de custo e um período de até 31 dias.")
+    data_envio = lote.agendado_em.astimezone(FUSO_COBRANCA).date()
+    if modelo.boleto_dias is not None:
+        vencimento = data_envio + timedelta(days=modelo.boleto_dias)
+        if not lote.inicio <= vencimento <= lote.fim or any(not item.boleto for item in lote.clientes):
+            raise HTTPException(422, f"Selecione as parcelas com vencimento em {vencimento:%d/%m/%Y}.")
+    dados = lote.model_dump(mode="json", exclude={"agendado_em"})
+    instante = lote.agendado_em.astimezone(timezone.utc)
+    registro = {"id": str(lote.id), "agendado_em": instante.isoformat(), "lote": dados,
+                "instancia": instancia_sienge(), "quantidade": len(lote.clientes), "nome_modelo": modelo.nome}
+    try:
+        existente = db.table(AGENDAMENTOS).select("agendado_em,lote,status,instancia").eq("id", str(lote.id)).execute().data
+        if not existente:
+            if instante <= datetime.now(timezone.utc):
+                raise HTTPException(422, "Escolha uma data e hora futuras.")
+            db.table(AGENDAMENTOS).upsert(registro, on_conflict="id", ignore_duplicates=True).execute()
+            existente = db.table(AGENDAMENTOS).select("agendado_em,lote,status,instancia").eq("id", str(lote.id)).execute().data
+        atual = existente[0]
+    except (APIError, HTTPError, IndexError):
+        raise HTTPException(503, "Não foi possível confirmar o agendamento. Confira a lista antes de repetir.") from None
+    if (atual["lote"] != dados or atual["instancia"] != registro["instancia"]
+            or datetime.fromisoformat(atual["agendado_em"]) != instante):
+        raise HTTPException(409, "Este lote já foi agendado com outros dados.")
+    return {"id": str(lote.id), "status": atual["status"], "agendado_em": atual["agendado_em"]}
+
+
+@router.get("/agendamentos", dependencies=[Depends(autorizar_previa)])
+def listar_agendamentos(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    db = banco_agendamentos()
+    try:
+        return db.table(AGENDAMENTOS).select(
+            "id,agendado_em,status,quantidade,nome_modelo,resumo"
+        ).eq("instancia", instancia_sienge()).order("agendado_em", desc=True).limit(50).execute().data
+    except (APIError, HTTPError):
+        raise HTTPException(503, "O histórico de agendamentos está indisponível.") from None
+
+
+@router.delete("/agendamentos/{lote_id}", dependencies=[Depends(autorizar_previa)])
+def cancelar_agendamento(lote_id: UUID, chave_envio: SegredoEnvio = None):
+    verificar_chave_envio(chave_envio)
+    try:
+        atualizados = banco_agendamentos().table(AGENDAMENTOS).update({"status": "cancelado"}).eq(
+            "id", str(lote_id)
+        ).eq("instancia", instancia_sienge()).eq("status", "pendente").execute().data
+    except (APIError, HTTPError):
+        raise HTTPException(503, "Não foi possível confirmar o cancelamento.") from None
+    if not atualizados:
+        raise HTTPException(409, "O agendamento já foi iniciado ou encerrado.")
+    return {"id": str(lote_id), "status": "cancelado"}
+
+
+def executar_agendamento(db, item: dict):
+    id_lote = item["id"]
+    try:
+        lote = Agendamento.model_validate({**item["lote"], "agendado_em": item["agendado_em"]})
+        agora = datetime.now(FUSO_COBRANCA).date()
+        if lote.agendado_em.astimezone(FUSO_COBRANCA).date() != agora or item["instancia"] != instancia_sienge():
+            gravacao = {"status": "expirado"}
+        else:
+            _, modelo, token = contexto_envio(lote)
+            def manter_reserva():
+                if datetime.now(FUSO_COBRANCA).date() != agora or item["instancia"] != instancia_sienge():
+                    raise RuntimeError("O contexto do agendamento mudou.")
+                atualizados = db.table(AGENDAMENTOS).update({
+                    "iniciado_em": datetime.now(timezone.utc).isoformat()
+                }).eq("id", id_lote).eq("status", "processando").execute().data
+                if not atualizados:
+                    raise RuntimeError("A reserva do agendamento foi perdida.")
+
+            resultados = enviar_lote(db, lote, modelo, token, agora.isoformat(), manter_reserva)["resultados"]
+            resumo = {status: sum(x["status"] == status for x in resultados) for status in
+                      ("aceito", "ignorado", "recusado", "incerto", "processando")}
+            status = "conferir" if resumo["incerto"] or resumo["processando"] else "concluido"
+            gravacao = {"status": status, "resumo": resumo}
+    except Exception:
+        # Uma interrupção pode ter ocorrido depois de o provedor aceitar parte do lote.
+        log.warning("Não foi possível concluir o agendamento %s.", id_lote)
+        gravacao = {"status": "conferir"}
+    db.table(AGENDAMENTOS).update(gravacao).eq("id", id_lote).eq("status", "processando").execute()
+
+
+@router.post("/agendamentos/processar", status_code=202, include_in_schema=False)
+def processar_agendamentos(tarefas: BackgroundTasks, chave: Annotated[str | None, Header(alias="X-Zenvia-Agendamento-Key")] = None):
+    esperada = os.getenv("ZENVIA_AGENDAMENTO_CHAVE", "")
+    if not agendamento_habilitado() or not chave or not compare_digest(chave.encode(), esperada.encode()):
+        raise HTTPException(401, "Executor de agendamentos não autorizado.")
+    db = banco_agendamentos()
+    try:
+        itens = db.rpc("zenvia_reservar_agendamento", {}).execute().data
+    except (APIError, HTTPError):
+        raise HTTPException(503, "A fila de agendamentos está indisponível.") from None
+    if itens:
+        tarefas.add_task(executar_agendamento, db, itens[0])
+    return {"reservado": bool(itens)}
