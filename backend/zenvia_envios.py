@@ -218,6 +218,15 @@ def listar_historico(response: Response, pagina: int, busca: str, remetente_id: 
         ).eq("status", "aceito").limit(1, foreign_table="ultimas_respostas")
         # A ordem do relacionamento é independente da ordem da lista de envios.
         consulta.params = consulta.params.set("ultimas_respostas.order", "recebido_em.desc,id.desc")
+        desde = os.getenv("ZENVIA_HISTORICO_DESDE")
+        if desde:
+            try:
+                instante = datetime.fromisoformat(desde)
+                if instante.utcoffset() is None:
+                    raise ValueError("Fuso horário ausente")
+            except ValueError:
+                raise HTTPException(503, "O início do histórico de cobranças está inválido.") from None
+            consulta = consulta.gte("criado_em", instante.astimezone(timezone.utc).isoformat())
         if remetente_id:
             consulta = consulta.eq("remetente", remetente_id)
         if busca:
