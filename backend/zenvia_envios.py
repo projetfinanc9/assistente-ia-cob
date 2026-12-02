@@ -10,7 +10,7 @@ import os
 import re
 from typing import Annotated, Literal
 from urllib.parse import quote, urlsplit
-from uuid import UUID
+from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response
@@ -67,6 +67,7 @@ class Destinatario(BaseModel):
     id: IdSienge
     versao: str = Field(pattern=r"^[a-f0-9]{64}$")
     boleto: ParcelaSelecionada | None = None
+    boletos: list[ParcelaSelecionada] | None = Field(default=None, min_length=1)
 
 
 class Lote(BaseModel):
@@ -376,7 +377,25 @@ def selecionar_modelo(lote: Lote, catalogo: Catalogo | None) -> Modelo:
         raise HTTPException(422, "Este lembrete com boleto é exclusivo da Cobrança Manual.")
     if len({cliente.id for cliente in lote.clientes}) != len(lote.clientes):
         raise HTTPException(422, "A seleção contém clientes repetidos.")
+    for destino in lote.clientes:
+        if destino.boletos is None:
+            continue
+        chaves = {(item.titulo, item.parcela) for item in destino.boletos}
+        if destino.boleto or modelo.boleto_dias is None or len(chaves) != len(destino.boletos):
+            raise HTTPException(422, "Selecione cada parcela uma única vez em um modelo com boleto.")
     return modelo
+
+
+def destinos_por_parcela(lote: Lote):
+    for destino in lote.clientes:
+        if destino.boletos is None:
+            yield lote, destino, {}
+            continue
+        for boleto in destino.boletos:
+            chave = uuid5(lote.id, f"{destino.id}/{boleto.titulo}/{boleto.parcela}")
+            yield lote.model_copy(update={"id": chave}), destino.model_copy(
+                update={"boleto": boleto, "boletos": None}
+            ), {"boleto": boleto.model_dump()}
 
 
 def consultar_clientes_do_lote(lote: Lote) -> dict:
@@ -398,21 +417,22 @@ def validar_boletos(lote: Lote, response: Response):
     clientes = consultar_clientes_do_lote(lote)
     dia = datetime.now(FUSO_COBRANCA).date().isoformat()
     resultados = []
-    for destino in lote.clientes:
+    for _, destino, identificacao in destinos_por_parcela(lote):
         cliente = clientes.get(destino.id)
         if not cliente or cliente["versao"] != destino.versao:
-            resultados.append(resposta_cliente(destino.id, "ignorado", "A consulta mudou. Atualize os dados do Sienge."))
-            continue
-        try:
-            preparar_boleto(destino, cliente, modelo.boleto_dias, dia)
-            resultados.append(resposta_cliente(destino.id, "disponivel"))
-        except BoletoIndisponivel as erro:
-            resultados.append(resposta_cliente(destino.id, "ignorado", str(erro)))
+            resultado = resposta_cliente(destino.id, "ignorado", "A consulta mudou. Atualize os dados do Sienge.")
+        else:
+            try:
+                preparar_boleto(destino, cliente, modelo.boleto_dias, dia)
+                resultado = resposta_cliente(destino.id, "disponivel")
+            except BoletoIndisponivel as erro:
+                resultado = resposta_cliente(destino.id, "ignorado", str(erro))
+        resultados.append({**resultado, **identificacao})
     return {"resultados": resultados}
 
 
 def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, modelo: Modelo, token: str, dia: str,
-                   texto_template: str | None = None):
+                   texto_template: str | None = None, telefones: dict[str, str | None] | None = None):
     id_cliente = destino.id
     registro = {
         "lote_id": str(lote.id), "cliente_id": id_cliente, "remetente": lote.remetente,
@@ -431,7 +451,12 @@ def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, 
     if not cliente or cliente["versao"] != destino.versao:
         return resposta_cliente(id_cliente, "ignorado", "O saldo mudou no Sienge. Atualize a consulta.")
     try:
-        telefone = telefone_sienge(id_cliente)
+        if telefones is not None and id_cliente in telefones:
+            telefone = telefones[id_cliente]
+        else:
+            telefone = telefone_sienge(id_cliente)
+            if telefones is not None:
+                telefones[id_cliente] = telefone
     except (requests.RequestException, ValueError, AttributeError):
         return resposta_cliente(id_cliente, "ignorado", "Não foi possível consultar o telefone no Sienge.")
     if not telefone:
@@ -519,12 +544,14 @@ def enviar_lote(supabase, lote: Lote, modelo: Modelo, token: str, dia: str, prog
     texto_template = consultar_texto_template(token, modelo.id)
     try:
         resultados = []
-        for indice, destino in enumerate(lote.clientes):
+        telefones: dict[str, str | None] = {}
+        for indice, (envio, destino, identificacao) in enumerate(destinos_por_parcela(lote)):
             if progresso and indice % 5 == 0:
                 progresso()
-            resultados.append(enviar_cliente(
-                supabase, lote, destino, clientes.get(destino.id), modelo, token, dia, texto_template
-            ))
+            resultado = enviar_cliente(
+                supabase, envio, destino, clientes.get(destino.id), modelo, token, dia, texto_template, telefones
+            )
+            resultados.append({**resultado, **identificacao})
         return {"resultados": resultados}
     except (APIError, requests.RequestException):
         raise HTTPException(503, "O registro de envios falhou. Consulte o lote antes de repetir.") from None
@@ -554,12 +581,13 @@ def agendar(lote: Agendamento, chave_envio: SegredoEnvio = None):
     data_envio = lote.agendado_em.astimezone(FUSO_COBRANCA).date()
     if modelo.boleto_dias is not None:
         vencimento = data_envio + timedelta(days=modelo.boleto_dias)
-        if not lote.inicio <= vencimento <= lote.fim or any(not item.boleto for item in lote.clientes):
+        if not lote.inicio <= vencimento <= lote.fim or any(not (item.boleto or item.boletos) for item in lote.clientes):
             raise HTTPException(422, f"Selecione as parcelas com vencimento em {vencimento:%d/%m/%Y}.")
     dados = lote.model_dump(mode="json", exclude={"agendado_em"})
     instante = lote.agendado_em.astimezone(timezone.utc)
     registro = {"id": str(lote.id), "agendado_em": instante.isoformat(), "lote": dados,
-                "instancia": instancia_sienge(), "quantidade": len(lote.clientes), "nome_modelo": modelo.nome}
+                "instancia": instancia_sienge(), "quantidade": sum(len(item.boletos or [None]) for item in lote.clientes),
+                "nome_modelo": modelo.nome}
     try:
         existente = db.table(AGENDAMENTOS).select("agendado_em,lote,status,instancia").eq("id", str(lote.id)).execute().data
         if not existente:
@@ -568,9 +596,12 @@ def agendar(lote: Agendamento, chave_envio: SegredoEnvio = None):
             db.table(AGENDAMENTOS).upsert(registro, on_conflict="id", ignore_duplicates=True).execute()
             existente = db.table(AGENDAMENTOS).select("agendado_em,lote,status,instancia").eq("id", str(lote.id)).execute().data
         atual = existente[0]
-    except (APIError, HTTPError, IndexError):
+        dados_atuais = Agendamento.model_validate({
+            **atual["lote"], "agendado_em": atual["agendado_em"],
+        }).model_dump(mode="json", exclude={"agendado_em"})
+    except (APIError, HTTPError, IndexError, ValidationError):
         raise HTTPException(503, "Não foi possível confirmar o agendamento. Confira a lista antes de repetir.") from None
-    if (atual["lote"] != dados or atual["instancia"] != registro["instancia"]
+    if (dados_atuais != dados or atual["instancia"] != registro["instancia"]
             or datetime.fromisoformat(atual["agendado_em"]) != instante):
         raise HTTPException(409, "Este lote já foi agendado com outros dados.")
     return {"id": str(lote.id), "status": atual["status"], "agendado_em": atual["agendado_em"]}
