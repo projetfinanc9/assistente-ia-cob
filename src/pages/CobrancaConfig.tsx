@@ -1,11 +1,14 @@
 import { Fragment, useEffect, useState, type FormEvent } from "react";
-import { ClipboardList, Search } from "lucide-react";
+import { ChevronDown, ClipboardList, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useSidebar } from "@/components/ui/sidebar";
+import { cn } from "@/lib/utils";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type Parcela = { titulo: string; parcela: string; vencimento: string; saldo: string };
@@ -49,6 +52,7 @@ const chaveResultado = (resultado: Resultado) => resultado.boleto ? `${resultado
 const avisoPadrao = "Agradecemos a sua mensagem. Este número é usado para avisos de cobrança. Para dúvidas ou segunda via de boleto, entre em contato com o Financeiro.";
 
 export default function CobrancaConfig({ inadimplencia = false }: { inadimplencia?: boolean }) {
+  const { state: estadoMenu } = useSidebar();
   const [empreendimentos, setEmpreendimentos] = useState<Empreendimento[]>([]);
   const [empreendimentoId, setEmpreendimentoId] = useState("");
   const [empresaSienge, setEmpresaSienge] = useState("");
@@ -101,7 +105,10 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const selecao = (clientes ?? []).filter(({ id }) => selecionados.has(id));
   const totalSelecionado = selecao.reduce((total, cliente) => total + Number(cliente.saldo), 0);
   const todosVisiveis = visiveis.length > 0 && visiveis.every(({ id }) => selecionados.has(id));
-  const totalEnvios = comBoleto ? selecao.reduce((soma, cliente) => soma + parcelasEscolhidasDoCliente(cliente).length, 0) : selecao.length;
+  const boletosSelecionados = comBoleto ? selecao.flatMap(parcelasEscolhidasDoCliente) : [];
+  const totalEnvios = comBoleto ? boletosSelecionados.length : selecao.length;
+  const valorBoletos = boletosSelecionados.reduce((total, parcela) => total + Number(parcela.saldo), 0);
+  const mostrarResumo = !inadimplencia && selecao.length > 0;
   const todosComParcela = selecao.every(cliente => parcelasEscolhidasDoCliente(cliente).length > 0);
   const boletosProntos = todosComParcela && boletosValidados.length === totalEnvios &&
     boletosValidados.every(item => item.status === "disponivel");
@@ -408,8 +415,55 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     }
   }
 
+  const Revisao = inadimplencia ? Dialog : Sheet;
+  const PainelRevisao = inadimplencia ? DialogContent : SheetContent;
+  const CabecalhoRevisao = inadimplencia ? DialogHeader : SheetHeader;
+  const TituloRevisao = inadimplencia ? DialogTitle : SheetTitle;
+  const DescricaoRevisao = inadimplencia ? DialogDescription : SheetDescription;
+
+  const podeConfirmar = opcoes?.habilitado && remetente && modelo && !avisoAgendamento &&
+    resultados.length < totalEnvios && (agendar
+      ? horario && (!comBoleto || todosComParcela)
+      : !comBoleto || boletosProntos);
+
+  const confirmarEnvio = (
+    <Button type="submit" form="confirmar-cobranca" disabled={enviando || (responderAutomaticamente && !textoResposta.trim())}>
+      {agendar ? (enviando ? "Agendando…" : "Confirmar agendamento")
+        : enviando ? "Enviando…" : erroEnvio ? "Retomar o mesmo lote" : "Confirmar envio pela Zenvia"}
+    </Button>
+  );
+
+  const configuracaoEnvio = (
+    <>
+      <div className={cn("grid gap-4 sm:grid-cols-2", !inadimplencia && "rounded-lg border bg-muted/30 p-3")}>
+        <div className="space-y-1">
+          <Label htmlFor="remetente-zenvia">Número remetente</Label>
+          <select id="remetente-zenvia" className="w-full rounded-md border bg-background p-2 text-sm"
+            disabled={!opcoes?.remetentes.length} value={remetente} onChange={(event) => {
+              setRemetente(event.target.value);
+              setModelo("");
+            }}>
+            <option value="">Escolher número</option>
+            {opcoes?.remetentes.map(item => <option key={item.id} value={item.id}>{item.nome}</option>)}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="modelo-zenvia">Modelo de mensagem</Label>
+          <select id="modelo-zenvia" className="w-full rounded-md border bg-background p-2 text-sm"
+            disabled={!modelos.length} value={modelo} onChange={(event) => setModelo(event.target.value)}>
+            <option value="">Escolher modelo</option>
+            {modelos.map(item => <option key={item.id} value={item.id}>{item.nome}</option>)}
+          </select>
+        </div>
+      </div>
+      {!opcoes?.habilitado && <p className="text-sm text-muted-foreground">
+        O envio está disponível após configurar o remetente, os modelos aprovados e as credenciais da Zenvia no backend.
+      </p>}
+    </>
+  );
+
   return (
-    <main className="mx-auto max-w-7xl space-y-6 p-4 md:p-6">
+    <section className={cn("mx-auto max-w-7xl space-y-6 p-4 md:p-6", mostrarResumo && "pb-36 md:pb-28")}>
       <header>
         <h1 className="text-3xl font-bold tracking-tight">{inadimplencia ? "Cobrança de inadimplência" : "Cobrança manual"}</h1>
         <p className="mt-1 text-muted-foreground">
@@ -455,10 +509,11 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
       )}
 
       <Card>
-        <CardHeader><CardTitle>{inadimplencia ? "Consultar títulos inadimplentes" : "Consultar clientes"}</CardTitle></CardHeader>
-        <CardContent>
+        <CardHeader className={cn(!inadimplencia && "px-4 py-4 sm:px-6")}><CardTitle>{inadimplencia ? "Consultar títulos inadimplentes" : "Consultar clientes"}</CardTitle></CardHeader>
+        <CardContent className={cn(!inadimplencia && "px-4 pb-4 sm:px-6")}>
           <form onSubmit={consultar} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className={cn("grid gap-4 sm:grid-cols-2", inadimplencia ? "lg:grid-cols-3" :
+              "xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]")}>
               <div className="space-y-1">
                 <Label htmlFor="empreendimento-cobranca">Empreendimento</Label>
                 <select id="empreendimento-cobranca" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
@@ -517,12 +572,15 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
 
       {clientes && (
         <Card>
-          <CardHeader><CardTitle>{inadimplencia ? "Clientes com títulos inadimplentes" : "Clientes com parcelas em aberto"}</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
+          <CardHeader className={cn(!inadimplencia && "px-4 py-4 sm:px-6")}>
+            <CardTitle>{inadimplencia ? "Clientes com títulos inadimplentes" : "Clientes com parcelas em aberto"}</CardTitle>
+          </CardHeader>
+          <CardContent className={cn(inadimplencia ? "space-y-4" : "grid gap-4 px-4 pb-4 sm:px-6")}>
+            {!inadimplencia && configuracaoEnvio}
             <div className="flex flex-wrap items-end gap-3">
               <div className="min-w-52 flex-1 space-y-1">
                 <Label htmlFor="buscar-cliente">Buscar por cliente, código ou título</Label>
-                <Input id="buscar-cliente" value={busca} onChange={(event) => setBusca(event.target.value)} />
+                <Input id="buscar-cliente" type="search" value={busca} onChange={(event) => setBusca(event.target.value)} />
               </div>
               <Button variant="outline" disabled={!visiveis.length}
                 onClick={() => selecionar(visiveis.map(({ id }) => id), !todosVisiveis)}>
@@ -530,23 +588,34 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
               </Button>
             </div>
             <p className="text-sm text-muted-foreground" role="status">
-              {visiveis.length} de {clientes.length} clientes · {selecao.length} selecionados · {moeda.format(totalSelecionado)}
+              {visiveis.length} de {clientes.length} clientes
+              {inadimplencia && ` · ${selecao.length} selecionados · ${moeda.format(totalSelecionado)}`}
             </p>
             {visiveis.length > 0 ? (
+              <div className={cn(!inadimplencia && "rounded-lg border")}>
               <Table>
                 <TableHeader>
-                  <TableRow><TableHead>Selecionar</TableHead><TableHead>Cliente</TableHead>{inadimplencia && <TableHead>Títulos</TableHead>}<TableHead>Parcelas</TableHead><TableHead>Saldo em aberto</TableHead></TableRow>
+                  <TableRow className={cn(!inadimplencia && "bg-muted/45")}>
+                    <TableHead className={cn(!inadimplencia && "w-10")}><span className={cn(!inadimplencia && "sr-only")}>Selecionar</span></TableHead>
+                    <TableHead>Cliente</TableHead>
+                    {inadimplencia && <TableHead>Títulos</TableHead>}
+                    <TableHead>Parcelas</TableHead>
+                    <TableHead className={cn(!inadimplencia && "text-right")}>Saldo em aberto</TableHead>
+                  </TableRow>
                 </TableHeader>
                 <TableBody>
                   {visiveis.map((cliente) => (
                     <Fragment key={cliente.id}>
-                    <TableRow data-state={selecionados.has(cliente.id) ? "selected" : undefined}>
+                    <TableRow data-state={selecionados.has(cliente.id) ? "selected" : undefined}
+                      className={cn(!inadimplencia && "data-[state=selected]:bg-primary/10")}>
                       <TableCell>
                         <Checkbox aria-label={`Selecionar ${cliente.nome}, código ${cliente.id}`}
                           checked={selecionados.has(cliente.id)}
                           onCheckedChange={(marcado) => selecionar([cliente.id], marcado === true)} />
                       </TableCell>
-                      <TableCell className="font-medium">{cliente.nome} <span className="text-muted-foreground">#{cliente.id}</span></TableCell>
+                      <TableCell className="font-medium">
+                        {cliente.nome} <span className={cn("text-muted-foreground", !inadimplencia && "block text-xs")}>#{cliente.id}</span>
+                      </TableCell>
                       {inadimplencia && <TableCell>{[...new Set(cliente.parcelas.map(item => item.titulo))].join(", ")}</TableCell>}
                       <TableCell>
                         {!inadimplencia ? <Button type="button" size="sm" variant="ghost"
@@ -557,18 +626,20 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                             else ids.add(cliente.id);
                             return ids;
                           })}>
-                          {cliente.parcelas.length} · {expandidos.has(cliente.id) ? "Ocultar" : "Ver parcelas"}
+                          <span className="tabular-nums">{cliente.parcelas.length}</span>
+                          <ChevronDown aria-hidden="true" className={cn("ml-1 h-4 w-4", expandidos.has(cliente.id) && "rotate-180")} />
+                          <span className="sr-only">{expandidos.has(cliente.id) ? "Ocultar parcelas de" : "Ver parcelas de"} {cliente.nome}</span>
                         </Button> : cliente.parcelas.length}
                       </TableCell>
-                      <TableCell>{moeda.format(Number(cliente.saldo))}</TableCell>
+                      <TableCell className={cn(!inadimplencia && "whitespace-nowrap text-right font-medium tabular-nums")}>{moeda.format(Number(cliente.saldo))}</TableCell>
                     </TableRow>
                     {!inadimplencia && expandidos.has(cliente.id) && (
                       <TableRow><TableCell colSpan={4} className="bg-muted/30">
-                        <ul className="space-y-2">
+                        <ul className="divide-y px-2 sm:px-4">
                           {cliente.parcelas.map(item => (
-                            <li key={chaveParcela(item)} className="flex flex-wrap gap-x-4 gap-y-1">
+                            <li key={chaveParcela(item)} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 py-2 sm:grid-cols-[auto_1fr_auto_auto] sm:gap-x-6">
                               {comBoleto && item.vencimento === vencimentoBoleto && (
-                                <input type="checkbox" className="accent-primary"
+                                <input type="checkbox" className="col-start-1 row-start-1 size-4 accent-primary"
                                   aria-label={`Selecionar boleto do título ${item.titulo}, parcela ${item.parcela}`}
                                   checked={selecionados.has(cliente.id) && estaMarcada(cliente, item)}
                                   disabled={selecionados.has(cliente.id) && parcelasElegiveis(cliente).length === 1}
@@ -577,9 +648,11 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                                     marcarParcela(cliente, item, event.target.checked);
                                   }} />
                               )}
-                              <span>Título {item.titulo} · Parcela {item.parcela}</span>
-                              <span>{formatarData(item.vencimento)}</span>
-                              <strong>{moeda.format(Number(item.saldo))}</strong>
+                              <span className="col-start-2 row-start-1">Título {item.titulo} · Parcela {item.parcela}</span>
+                              <span className="col-start-2 row-start-2 text-xs text-muted-foreground sm:col-start-3 sm:row-start-1">
+                                <span className="sr-only">Vencimento </span>{formatarData(item.vencimento)}
+                              </span>
+                              <strong className="col-start-3 row-start-1 whitespace-nowrap tabular-nums sm:col-start-4">{moeda.format(Number(item.saldo))}</strong>
                             </li>
                           ))}
                         </ul>
@@ -589,36 +662,49 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                   ))}
                 </TableBody>
               </Table>
+              </div>
             ) : <p className="py-4 text-sm text-muted-foreground">Nenhum cliente encontrado com esses filtros.</p>}
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label htmlFor="remetente-zenvia">Número remetente</Label>
-                <select id="remetente-zenvia" className="w-full rounded-md border bg-background p-2 text-sm"
-                  disabled={!opcoes?.remetentes.length} value={remetente} onChange={(event) => {
-                    setRemetente(event.target.value);
-                    setModelo("");
-                  }}>
-                  <option value="">Escolher número</option>
-                  {opcoes?.remetentes.map(item => <option key={item.id} value={item.id}>{item.nome}</option>)}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="modelo-zenvia">Modelo de mensagem</Label>
-                <select id="modelo-zenvia" className="w-full rounded-md border bg-background p-2 text-sm"
-                  disabled={!modelos.length} value={modelo} onChange={(event) => setModelo(event.target.value)}>
-                  <option value="">Escolher modelo</option>
-                  {modelos.map(item => <option key={item.id} value={item.id}>{item.nome}</option>)}
-                </select>
-              </div>
-            </div>
-            {!opcoes?.habilitado && <p className="text-sm text-muted-foreground">
-              O envio está disponível após configurar o remetente, os modelos aprovados e as credenciais da Zenvia no backend.
-            </p>}
-            <Button disabled={!selecao.length} onClick={abrirRevisao}>
+            {inadimplencia && configuracaoEnvio}
+            {inadimplencia && <Button disabled={!selecao.length} onClick={abrirRevisao}>
               <ClipboardList className="mr-2 h-4 w-4" /> Revisar clientes selecionados
-            </Button>
+            </Button>}
           </CardContent>
         </Card>
+      )}
+
+      {mostrarResumo && (
+        <div className={cn(
+          "fixed inset-x-0 bottom-0 z-30 border-t bg-card shadow-lg",
+          estadoMenu === "collapsed" ? "md:left-[var(--sidebar-width-icon)]" : "md:left-[var(--sidebar-width)]",
+        )}>
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6">
+            <dl className="flex items-center gap-4 text-xs sm:gap-8" aria-live="polite">
+              <div>
+                <dt className="text-muted-foreground">Clientes</dt>
+                <dd className="text-sm font-semibold tabular-nums">{selecao.length}</dd>
+              </div>
+              {comBoleto && (
+                <div>
+                  <dt className="text-muted-foreground">Boletos</dt>
+                  <dd className="text-sm font-semibold tabular-nums">{boletosSelecionados.length}</dd>
+                </div>
+              )}
+              <div>
+                <dt className="text-muted-foreground">{comBoleto ? "Valor dos boletos" : "Saldo em aberto"}</dt>
+                <dd className="text-sm font-semibold tabular-nums">{moeda.format(comBoleto ? valorBoletos : totalSelecionado)}</dd>
+              </div>
+            </dl>
+            <div className="flex w-full justify-end gap-2 sm:w-auto">
+              <Button type="button" variant="ghost" onClick={() => {
+                setSelecionados(new Set());
+                setParcelasEscolhidas({});
+              }}>Limpar</Button>
+              <Button type="button" onClick={abrirRevisao}>
+                <ClipboardList className="mr-2 h-4 w-4" /> Revisar seleção
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
 
       <Dialog open={filtrosPendentes !== null} onOpenChange={(aberto) => { if (!aberto) setFiltrosPendentes(null); }}>
@@ -635,27 +721,45 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         </DialogContent>
       </Dialog>
 
-      <Dialog open={revisar} onOpenChange={(aberto) => { if (!enviando && !validandoBoletos) setRevisar(aberto); }}>
-        <DialogContent className="max-h-[85vh] overflow-auto sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>Revisão da cobrança</DialogTitle>
-            <DialogDescription>
+      <Revisao open={revisar} onOpenChange={(aberto) => { if (!enviando && !validandoBoletos) setRevisar(aberto); }}>
+        <PainelRevisao className={inadimplencia ? "max-h-[85vh] overflow-auto sm:max-w-xl" :
+          "flex h-[100dvh] w-full flex-col gap-0 p-0 sm:max-w-xl"}>
+          <CabecalhoRevisao className={cn(!inadimplencia && "shrink-0 border-b p-4 pr-10 text-left sm:p-6 sm:pr-12")}>
+            <TituloRevisao>Revisão da cobrança</TituloRevisao>
+            <DescricaoRevisao>
               {selecao.length} clientes · {moeda.format(totalSelecionado)} em aberto.
               {remetente && modelo && ` Remetente: ${opcoes?.remetentes.find(item => item.id === remetente)?.nome}. Modelo: ${modelos.find(item => item.id === modelo)?.nome}.`}
-            </DialogDescription>
-          </DialogHeader>
+            </DescricaoRevisao>
+          </CabecalhoRevisao>
+          <div className={inadimplencia ? "contents" : "min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6"}>
+          {!inadimplencia && (
+            <p className="rounded-lg bg-primary/10 p-3 text-sm font-semibold" role="status">
+              {selecao.length} cliente(s)
+              {modelo && ` · ${totalEnvios} mensagem(ns)`}
+              {comBoleto && ` · ${boletosSelecionados.length} PDF(s) · ${moeda.format(valorBoletos)}`}
+            </p>
+          )}
+          {!inadimplencia && opcoes?.habilitado && (!remetente || !modelo) && (
+            <p className="text-sm text-muted-foreground">Volte à seleção para escolher o número remetente e o modelo da mensagem.</p>
+          )}
           {!inadimplencia && opcoes?.agendamento && (
-            <div className="space-y-2">
-              <Label className="flex items-center gap-2">
-                <input type="checkbox" checked={agendar} disabled={envioIniciado}
-                  onChange={(event) => {
-                    setAgendar(event.target.checked);
-                    setParcelasEscolhidas({});
-                    setBoletosValidados([]);
-                    setErroEnvio("");
-                  }} />
-                Agendar envio
-              </Label>
+            <fieldset className="space-y-3 rounded-lg border px-3 pb-3">
+              <legend className="px-1 text-sm font-medium">Quando enviar</legend>
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {[false, true].map(modoAgendado => (
+                  <Label key={String(modoAgendado)} className="flex items-center gap-2">
+                    <input type="radio" name="modo-envio" className="accent-primary"
+                      checked={agendar === modoAgendado} disabled={envioIniciado || validandoBoletos}
+                      onChange={() => {
+                        setAgendar(modoAgendado);
+                        setParcelasEscolhidas({});
+                        setBoletosValidados([]);
+                        setErroEnvio("");
+                      }} />
+                    {modoAgendado ? "Agendar envio" : "Enviar agora"}
+                  </Label>
+                ))}
+              </div>
               {agendar && <>
                 <Label htmlFor="data-envio">Data e hora do envio (horário de Brasília)</Label>
                 <Input id="data-envio" type="datetime-local" value={horario} disabled={envioIniciado}
@@ -665,16 +769,16 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                     setErroEnvio("");
                   }} />
               </>}
-            </div>
+            </fieldset>
           )}
           {comBoleto && vencimentoBoleto && (
-            <p className="text-sm text-muted-foreground">
+            <p className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm text-muted-foreground">
               Cada boleto marcado gera uma mensagem com um PDF. Selecione os boletos com vencimento em {formatarData(vencimentoBoleto)}. O texto deste modelo informa que o boleto também foi enviado por e-mail.
             </p>
           )}
-          <ul className="divide-y">
+          <ul className={inadimplencia ? "divide-y" : "space-y-2"}>
             {selecao.map((cliente) => (
-              <li key={cliente.id} className="py-3">
+              <li key={cliente.id} className={inadimplencia ? "py-3" : "rounded-lg border bg-card p-3"}>
                 <p className="font-medium">{cliente.nome} · {moeda.format(Number(cliente.saldo))}</p>
                 {comBoleto ? (
                   <div className="mt-2 space-y-1">
@@ -717,7 +821,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
             ))}
           </ul>
           {opcoes?.habilitado && remetente && modelo && (
-            <form onSubmit={enviarSelecionados} className="space-y-3 border-t pt-4">
+            <form id="confirmar-cobranca" onSubmit={enviarSelecionados} className="space-y-3 border-t pt-4">
               {opcoes.resposta_automatica && (
                 <div className="space-y-2 rounded-md border p-3">
                   <Label className="flex items-center gap-2">
@@ -763,17 +867,12 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                 As parcelas serão conferidas no Sienge no horário marcado.
               </p>}
               {avisoAgendamento && <p role="status" className="text-sm font-medium">{avisoAgendamento}</p>}
-              {!avisoAgendamento && resultados.length < totalEnvios && (agendar
-                ? horario && (!comBoleto || todosComParcela)
-                : !comBoleto || boletosProntos) && (
+              {podeConfirmar && (
                 <>
                   <Label htmlFor="chave-envio">Chave de autorização de envio</Label>
                   <Input id="chave-envio" type="password" autoComplete="off" required value={chaveEnvio}
                     disabled={enviando} onChange={(event) => setChaveEnvio(event.target.value)} />
-                  <Button type="submit" disabled={enviando || (responderAutomaticamente && !textoResposta.trim())}>
-                    {agendar ? (enviando ? "Agendando…" : "Confirmar agendamento")
-                      : enviando ? "Enviando…" : erroEnvio ? "Retomar o mesmo lote" : "Confirmar envio pela Zenvia"}
-                  </Button>
+                  {inadimplencia && confirmarEnvio}
                 </>
               )}
               {erroEnvio && <p role="alert" className="text-sm text-destructive">{erroEnvio}</p>}
@@ -791,8 +890,16 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
               )}
             </form>
           )}
-        </DialogContent>
-      </Dialog>
-    </main>
+          </div>
+          {!inadimplencia && (
+            <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+              <Button type="button" variant="outline" disabled={enviando || validandoBoletos}
+                onClick={() => setRevisar(false)}>Voltar à seleção</Button>
+              {podeConfirmar && confirmarEnvio}
+            </footer>
+          )}
+        </PainelRevisao>
+      </Revisao>
+    </section>
   );
 }
