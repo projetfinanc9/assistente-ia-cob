@@ -203,6 +203,105 @@ def resumo_dashboard(response: Response, inicio: date | None = None, fim: date |
     return totais
 
 
+def inicio_historico() -> datetime | None:
+    desde = os.getenv("ZENVIA_HISTORICO_DESDE")
+    if not desde:
+        return None
+    try:
+        instante = datetime.fromisoformat(desde)
+        if instante.utcoffset() is not None:
+            return instante.astimezone(timezone.utc)
+    except ValueError:
+        pass
+    raise HTTPException(503, "O início do histórico de cobranças está inválido.")
+
+
+@router.get("/dashboard/atividade", dependencies=[Depends(autorizar_previa)])
+def atividade_dashboard(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    db = banco_agendamentos()
+    agora = datetime.now(FUSO_COBRANCA)
+    meia_noite = agora.replace(hour=0, minute=0, second=0, microsecond=0)
+    fim_do_dia = meia_noite + timedelta(days=1)
+    desde = inicio_historico()
+    inicio_do_dia = max(meia_noite, desde) if desde else meia_noite
+
+    def envios_de_hoje():
+        return db.table(TABELA).select("lote_id", count="exact").gte(
+            "criado_em", inicio_do_dia.isoformat()
+        ).lt("criado_em", fim_do_dia.isoformat()).limit(1)
+
+    def com_corte(consulta, campo):
+        return consulta.gte(campo, desde.isoformat()) if desde else consulta
+
+    campos_envio = "lote_id,cliente_id,remetente,modelo,dados_mensagem"
+    try:
+        tentativas = envios_de_hoje().execute().count
+        aceitas = envios_de_hoje().eq("status", "aceito").execute().count
+        respostas_hoje = com_corte(
+            db.table("zenvia_respostas_manuais").select("id,zenvia_envios_manuais!inner(criado_em)", count="exact"),
+            "zenvia_envios_manuais.criado_em",
+        ).gte("recebido_em", inicio_do_dia.isoformat()).lt("recebido_em", fim_do_dia.isoformat()).limit(1).execute().count
+        envios_recentes = com_corte(
+            db.table(TABELA).select(f"{campos_envio},status,criado_em"), "criado_em"
+        ).order("criado_em", desc=True).order("lote_id").order("cliente_id").limit(6).execute().data
+        respostas_recentes = com_corte(
+            db.table("zenvia_respostas_manuais").select(
+                f"id,texto,recebido_em,envio:zenvia_envios_manuais!inner({campos_envio},criado_em)"
+            ), "envio.criado_em",
+        ).order("recebido_em", desc=True).order("id").limit(6).execute().data
+        agendamentos = db.table(AGENDAMENTOS).select(
+            "id,agendado_em,quantidade,nome_modelo,centro_custo:lote->>centro_custo", count="exact"
+        ).eq("instancia", instancia_sienge()).eq("status", "pendente").gte(
+            "agendado_em", agora.isoformat()
+        ).order("agendado_em").order("id").limit(3).execute()
+    except (APIError, HTTPError):
+        raise HTTPException(503, "Não foi possível consultar a atividade de cobranças.") from None
+
+    if None in (tentativas, aceitas, respostas_hoje, agendamentos.count):
+        raise HTTPException(503, "O banco não retornou os totais de cobranças.")
+
+    try:
+        catalogo = ler_catalogo()
+    except HTTPException:
+        catalogo = None
+    remetentes = {item.id: item for item in (catalogo.remetentes if catalogo else [])}
+
+    def detalhes_envio(registro):
+        dados = registro["dados_mensagem"] or {}
+        remetente = remetentes.get(registro["remetente"])
+        modelo = next((item.nome for item in remetente.modelos if item.id == registro["modelo"]), None) if remetente else None
+        return {
+            "empresa": remetente.nome if remetente else None,
+            "modelo": dados.get("modelo") or modelo,
+            "cliente": dados.get("cliente") or f"Cliente #{registro['cliente_id']}",
+            "mensagem": dados.get("texto"),
+            "tem_boleto": bool(dados.get("anexo")),
+        }
+
+    empreendimentos = {str(codigo): nome for codigo, (nome, _) in VINCULOS_EMPREENDIMENTOS.items()}
+    return {
+        "hoje": agora.date(),
+        "tentativas": tentativas,
+        "aceitas": aceitas,
+        "respostas": respostas_hoje,
+        "agendamentos": agendamentos.count,
+        "proximos": [
+            {**registro, "empresa": empreendimentos.get(registro["centro_custo"])}
+            for registro in agendamentos.data
+        ],
+        "atividade": [
+            {**detalhes_envio(registro), "id": f"{registro['lote_id']}/{registro['cliente_id']}",
+             "tipo": "envio", "data": registro["criado_em"], "status": registro["status"]}
+            for registro in envios_recentes
+        ] + [
+            {**detalhes_envio(registro["envio"]), "id": registro["id"], "tipo": "resposta",
+             "data": registro["recebido_em"], "resposta": registro["texto"]}
+            for registro in respostas_recentes
+        ],
+    }
+
+
 def listar_historico(response: Response, pagina: int, busca: str, remetente_id: str = ""):
     from supabase_client import supabase
 
@@ -219,15 +318,9 @@ def listar_historico(response: Response, pagina: int, busca: str, remetente_id: 
         ).eq("status", "aceito").limit(1, foreign_table="ultimas_respostas")
         # A ordem do relacionamento é independente da ordem da lista de envios.
         consulta.params = consulta.params.set("ultimas_respostas.order", "recebido_em.desc,id.desc")
-        desde = os.getenv("ZENVIA_HISTORICO_DESDE")
+        desde = inicio_historico()
         if desde:
-            try:
-                instante = datetime.fromisoformat(desde)
-                if instante.utcoffset() is None:
-                    raise ValueError("Fuso horário ausente")
-            except ValueError:
-                raise HTTPException(503, "O início do histórico de cobranças está inválido.") from None
-            consulta = consulta.gte("criado_em", instante.astimezone(timezone.utc).isoformat())
+            consulta = consulta.gte("criado_em", desde.isoformat())
         if remetente_id:
             consulta = consulta.eq("remetente", remetente_id)
         if busca:
