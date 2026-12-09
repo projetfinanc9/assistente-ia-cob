@@ -1,260 +1,60 @@
-# Documentação Técnica - Constru.IA Cobranças
+# Documentação técnica do Laca Financeiro
 
-## 📋 Visão Geral
+O Laca Financeiro é o painel de cobranças da Laca Engenharia. A equipe consulta parcelas e inadimplência no Sienge, revisa os destinatários e envia mensagens de WhatsApp pela Zenvia. O painel reúne o histórico dos envios e os retornos vinculados às cobranças.
 
-O Constru.IA Cobranças é um sistema automatizado de cobrança via WhatsApp que integra com o Sienge para envio de boletos e acompanhamento de status de entrega e leitura das mensagens.
+## Arquitetura
 
-## 🏗️ Arquitetura do Sistema
+| Camada | Tecnologia | Responsabilidade |
+| --- | --- | --- |
+| Frontend | React, TypeScript, Vite, Tailwind CSS e shadcn/ui na Vercel | Dashboard, consulta financeira, revisão, envio e Histórico |
+| Backend | Python e FastAPI no Render | Consultar o Sienge, validar parcelas, enviar mensagens pela Zenvia, processar a fila e receber webhooks |
+| Persistência | Supabase | Registrar envios, agendamentos, mensagens recebidas e estado da resposta automática |
+| Integrações | Sienge e Zenvia | Consultar títulos e boletos, enviar mensagens de WhatsApp e receber respostas |
 
-### Frontend
-- **Plataforma**: Vercel
-- **URL**: https://assistente-ia-cob.vercel.app
-- **Tecnologia**: React + TypeScript
-- **Responsável por**: Interface administrativa, configuração de cobranças, visualização de logs e histórico
+[Aplicativo publicado](https://laca-financeiro.vercel.app) · [Instruções de execução local](README.md#como-executar-localmente)
 
-### Backend
-- **Plataforma**: Render
-- **URL**: https://assistente-ia-cob.onrender.com
-- **Tecnologia**: Python + FastAPI + Uvicorn
-- **Responsável por**: 
-  - API REST para comunicação com frontend
-  - Integração com WhatsApp Cloud API
-  - Integração com Sienge API
-  - Processamento de webhooks
-  - Agendamento automático de cobranças
+## Fluxo de cobrança
 
-### Controle de Versão
-- **Plataforma**: GitHub
-- **Repositório**: https://github.com/projetfinanc9/assistente-ia-cob
-- **Branch Principal**: main
-- **Responsável por**: Versionamento do código, CI/CD automático
+1. **Consultar.** A cobrança manual consulta parcelas do centro de custo pela data de vencimento em `/bulk-data/v1/income`. O backend filtra as parcelas com saldo em aberto e agrupa os resultados por cliente. A tela de inadimplência usa a consulta de títulos inadimplentes.
+2. **Revisar.** O operador seleciona empreendimento, remetente, modelo, clientes e parcelas. Em modelos com anexo, cada boleto selecionado gera uma mensagem. A conferência consulta a disponibilidade da segunda via no Sienge em `/payment-slip-notification`.
+3. **Enviar.** No envio imediato, a tela processa grupos de até cinco clientes. O backend consulta novamente as parcelas, valida a seleção e prepara o boleto antes de chamar a Zenvia. O envio agendado entra em uma fila persistente no Supabase e é conferido pelo executor no horário programado, com fuso `America/Sao_Paulo`.
+4. **Acompanhar.** O Histórico permite filtrar pelo remetente e buscar mensagens. O status **Aceito pela Zenvia** indica que o provedor aceitou o pedido de envio. A confirmação de entrega exige um status de entrega do provedor.
 
-### Banco de Dados
-- **Plataforma**: Supabase
-- **Responsável por**: 
-  - Armazenamento de configurações de cobrança
-  - Histórico de cobranças enviadas
-  - Logs de mensagens do WhatsApp
-  - Configurações do Sienge
+## Rotas principais
 
-## 🔌 Integrações com APIs Externas
+| Método e rota | Finalidade |
+| --- | --- |
+| GET `/zenvia/cobranca-manual/clientes` | Listar clientes com parcelas em aberto por centro de custo e vencimento |
+| GET `/zenvia/cobranca-manual/inadimplencia` | Consultar clientes inadimplentes |
+| POST `/zenvia/cobranca-manual/boletos/validar` | Conferir a disponibilidade dos boletos selecionados |
+| POST `/zenvia/cobranca-manual/enviar` | Executar o envio imediato |
+| GET / POST `/zenvia/cobranca-manual/agendamentos` | Listar e criar agendamentos |
+| POST `/zenvia/cobranca-manual/agendamentos/processar` | Acionar o processamento da fila com chave própria |
+| GET / POST `/zenvia/cobranca-manual/historico` | Paginar e pesquisar os envios registrados |
+| POST `/zenvia/cobranca-manual/webhook/respostas` | Receber eventos de mensagem da Zenvia |
+| GET `/zenvia/cobranca-manual/dashboard` | Consultar indicadores de cobrança do painel |
 
-### 1. Sienge API
+A lógica de consulta fica em [zenvia_piloto.py](backend/zenvia_piloto.py). O catálogo, a conferência, o envio, o agendamento e as consultas do Histórico ficam em [zenvia_envios.py](backend/zenvia_envios.py).
 
-O sistema utiliza as seguintes APIs do Sienge:
+## Respostas de WhatsApp
 
-#### Bulk Data API
-- **Endpoint**: `https://cctcontrol.sienge.com.br/sienge/bulk-data`
-- **Função**: Busca em lote de parcelas e clientes
-- **Uso**: Otimização de requisições para reduzir carga na API do Sienge
-- **Cache**: Implementação de cache local para evitar requisições duplicadas
+O webhook processa eventos `MESSAGE` de entrada (`IN`) do canal WhatsApp. O backend vincula o evento a um envio aceito e grava a resposta, com deduplicação pelo identificador da mensagem. Quando o conteúdo não traz um campo de texto preenchido, o Histórico mostra **Mensagem sem texto**. Isso pode ocorrer com mídia ou outros formatos. O rótulo, sozinho, não permite classificar a intenção do cliente.
 
-#### Visualizar Relatório API
-- **Endpoint**: `https://cctcontrol.sienge.com.br/sienge/visualizar-relatorio`
-- **Função**: Geração de PDF de boletos
-- **Parâmetros**: 
-  - `arquivo`: ID do relatório
-  - `formato`: Tipo de saída (PDF)
-- **Uso**: Download de boletos para envio via WhatsApp
+Quando habilitado para a cobrança, o aviso automático pode ser disparado por uma mensagem de entrada mesmo sem texto, respeitando a janela de 24 horas e o controle contra avisos duplicados. A regra está em [zenvia_respostas.py](backend/zenvia_respostas.py).
 
-#### Lista de Clientes API
-- **Endpoint**: `https://cctcontrol.sienge.com.br/sienge/lista-clientes`
-- **Função**: Busca de informações de clientes (telefone, nome, etc.)
-- **Uso**: Obtenção de contatos para envio de cobranças
+## Dados operacionais
 
-#### Consulta de Parcelas API
-- **Endpoint**: `https://cctcontrol.sienge.com.br/sienge/consulta-parcelas`
-- **Função**: Busca detalhada de parcelas específicas
-- **Uso**: Verificação de status e detalhes de boletos
+| Tabela | Registros |
+| --- | --- |
+| `zenvia_envios_manuais` | Destinatários, modelo, dados da mensagem, status de envio e estado do aviso automático |
+| `zenvia_agendamentos` | Agendamentos, horário e estado de processamento |
+| `zenvia_respostas_manuais` | Mensagens de entrada associadas às cobranças |
 
-### 2. Meta/WhatsApp Cloud API
+As [migrações do Supabase](supabase/migrations) são a referência para o esquema. As rotas antigas de WhatsApp Cloud API e Twilio ainda existem em [main.py](backend/main.py). O fluxo de cobrança descrito nesta página usa a Zenvia.
 
-O sistema utiliza as seguintes APIs da Meta:
+## Configuração e diagnóstico
 
-#### WhatsApp Cloud API - Envio de Mensagens
-- **Endpoint**: `https://graph.facebook.com/v20.0/{PHONE_NUMBER_ID}/messages`
-- **Função**: Envio de mensagens de texto, botões interativos e listas
-- **Uso**: Respostas automáticas do assistente via WhatsApp
-
-#### WhatsApp Cloud API - Upload de Mídia
-- **Endpoint**: `https://graph.facebook.com/v20.0/{PHONE_NUMBER_ID}/media`
-- **Função**: Upload de arquivos (PDFs de boletos)
-- **Uso**: Preparação de boletos para envio como documentos
-
-#### WhatsApp Cloud API - Envio de Documentos
-- **Endpoint**: `https://graph.facebook.com/v20.0/{PHONE_NUMBER_ID}/messages`
-- **Função**: Envio de documentos (PDFs) via WhatsApp
-- **Uso**: Envio de boletos em anexo nas cobranças
-
-#### WhatsApp Webhook
-- **Endpoint**: `/webhook-cobranca`
-- **Função**: Recebimento de eventos do WhatsApp (mensagens recebidas e status de entrega/leitura)
-- **Eventos processados**:
-  - `messages`: Mensagens recebidas dos clientes
-  - `message_status`: Status de mensagens enviadas (sent, delivered, read)
-- **Uso**: 
-  - Processamento de mensagens dos clientes
-  - Atualização de status de entrega e leitura de cobranças
-
-## 🔄 Fluxo de Funcionamento
-
-### 1. Configuração de Cobrança
-1. Usuário acessa painel administrativo (Vercel)
-2. Configura horário de execução e lembretes
-3. Define mensagens personalizadas para cada lembrete
-4. Salva configuração no Supabase
-
-### 2. Execução Automática de Cobranças
-1. Scheduler no backend verifica horário configurado
-2. Busca parcelas via Bulk Data API do Sienge
-3. Filtra parcelas baseado em lembretes configurados
-4. Verifica se cobrança já foi enviada (evita duplicação)
-5. Para cada boleto apto:
-   - Busca informações do cliente
-   - Baixa PDF do boleto via Sienge API
-   - Faz upload do PDF na WhatsApp Cloud API
-   - Envia documento via WhatsApp Cloud API
-   - Salva `message_id` no Supabase para rastreamento
-   - Registra histórico de envio
-
-### 3. Rastreamento de Status
-1. WhatsApp envia webhook com status (sent → delivered → read)
-2. Backend recebe webhook em `/webhook-cobranca`
-3. Busca mensagem no Supabase pelo `message_id`
-4. Atualiza status no banco de dados
-5. Frontend exibe ícones de status (✓ sent, ✓✓ delivered, ✓✓ azul read)
-
-### 4. Interação Manual via WhatsApp
-1. Cliente envia mensagem para o número do bot
-2. Webhook recebe mensagem
-3. Backend processa intenção (buscar boletos, relatório, etc.)
-4. Sistema busca informações no Sienge
-5. Envia resposta via WhatsApp Cloud API
-6. Salva `message_id` para rastreamento de status
-
-## 🗄️ Estrutura do Banco de Dados (Supabase)
-
-### Tabelas Principais
-
-#### `configuracoes_cobranca`
-- Armazena configurações do sistema de cobrança
-- Campos: horário_execucao, ativo, etc.
-
-#### `lembretes_cobranca`
-- Armazena lembretes configurados
-- Campos: dias_antes, mensagem, enviar_segunda_via, envio_pdf
-
-#### `historico_cobrancas`
-- Registra cada envio de cobrança
-- Campos: cliente_id, titulo_id, parcela_id, status, enviado_em, etc.
-
-#### `logs_mensagens`
-- Registra todas as mensagens do WhatsApp
-- Campos: usuario_id, telefone, mensagem_enviada, status, whatsapp_message_id
-
-#### `configuracoes_sienge`
-- Armazena credenciais do Sienge
-- Campos: subdomain, username, password (criptografados)
-
-## 🔐 Segurança
-
-### Variáveis de Ambiente
-- `SUPABASE_URL`: URL do banco de dados Supabase
-- `SUPABASE_KEY`: Chave de acesso ao Supabase
-- `WHATSAPP_PHONE_NUMBER_ID`: ID do número de telefone no WhatsApp
-- `WHATSAPP_TOKEN`: Token de acesso à WhatsApp Cloud API
-- `WHATSAPP_VERIFY_TOKEN`: Token para verificação do webhook
-- Credenciais do Sienge (armazenadas no Supabase)
-
-### Medidas de Segurança
-- Credenciais armazenadas em variáveis de ambiente
-- Senhas do Sienge criptografadas no banco
-- Webhook verificado com token
-- HTTPS obrigatório em todas as conexões
-
-## 📊 Monitoramento e Logs
-
-### Logs do Backend (Render)
-- Acessível via painel do Render
-- Registra:
-  - Execução de jobs de cobrança
-  - Envio de mensagens WhatsApp
-  - Erros e exceções
-  - Chamadas de webhook
-
-### Logs de Mensagens (Supabase)
-- Tabela `logs_mensagens`
-- Registra todas as interações via WhatsApp
-- Inclui status de entrega e leitura
-
-## 🚀 Deploy e CI/CD
-
-### Backend (Render)
-- Deploy automático via GitHub
-- Trigger: Push para branch `main`
-- Build: Instalação de dependências + Uvicorn
-- Runtime: Python 3.14
-
-### Frontend (Vercel)
-- Deploy automático via GitHub
-- Trigger: Push para branch `main`
-- Build: React + TypeScript
-- Runtime: Node.js
-
-## 📞 Suporte e Manutenção
-
-### Atualizações
-- Atualizações de código via pull requests no GitHub
-- Deploy automático após merge no branch `main`
-- Sem downtime durante deploy (Render/Vercel)
-
-### Monitoramento
-- Logs em tempo real via painéis Render/Vercel
-- Alertas de erro configurados
-- Backup automático do Supabase
-
-## 🔧 Tecnologias Utilizadas
-
-### Backend
-- Python 3.14
-- FastAPI
-- Uvicorn
-- Requests
-- Supabase Python Client
-- APScheduler (agendamento)
-
-### Frontend
-- React 18
-- TypeScript
-- Vite
-- TailwindCSS
-- Lucide Icons
-- shadcn/ui
-
-### Infraestrutura
-- Render (Backend)
-- Vercel (Frontend)
-- GitHub (Controle de versão)
-- Supabase (Banco de dados)
-
-## 📈 Escalabilidade
-
-O sistema foi projetado para escalar horizontalmente:
-- Backend: Render permite aumento de instâncias
-- Frontend: Vercel escala automaticamente
-- Banco de dados: Supabase suporta alto volume de requisições
-- Cache local reduz carga nas APIs externas
-
-## 🎯 Próximas Melhorias
-
-- [ ] Dashboard analítico com métricas de cobrança
-- [ ] Relatórios personalizados de cobrança
-- [ ] Integração com outros canais (email, SMS)
-- [ ] IA para personalização de mensagens
-- [ ] Automação avançada com regras customizáveis
-
----
-
-**Versão**: 1.0  
-**Última Atualização**: Julho 2026  
-**Contato**: [Seu Contato]
+- **Render:** configure as credenciais do Sienge e do Supabase, `ZENVIA_API_TOKEN`, `ZENVIA_CATALOGO_WHATSAPP` e as chaves de prévia, envio, webhook e agendamento conforme os recursos ativados. Mantenha credenciais e chaves apenas nas variáveis de ambiente apropriadas.
+- **Vercel:** publique o frontend a partir do repositório e configure o ambiente conforme o [arquivo de exemplo](.env.example). Após alterações de integração, valide a consulta e o Histórico no ambiente correspondente.
+- **Sienge:** se a busca ou a conferência mostrar que não foi possível obter uma lista válida de parcelas, consulte o consumo de API no Sienge e os logs do backend. O backend pode devolver o mesmo `502` para falha HTTP, timeout ou formato inesperado. Uma lista válida vazia é tratada como consulta sem resultados.
+- **Zenvia:** acompanhe os registros do Histórico e os logs do Render para investigar envios recusados ou incertos. Antes de repetir um envio incerto, confirme se o provedor recebeu a tentativa anterior.
