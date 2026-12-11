@@ -1,18 +1,15 @@
 import { Home, Settings, History, Bell, CircleAlert, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { NavLink } from "react-router-dom";
-import { LacaLogo } from "@/components/LacaLogo";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebar,
 } from "@/components/ui/sidebar";
 
 const menuItems = [
@@ -24,7 +21,6 @@ const menuItems = [
 ];
 
 export function AppSidebar() {
-  const { open } = useSidebar();
   const { theme, setTheme } = useTheme();
   const temaEscuro = theme === "dark";
 
@@ -32,10 +28,6 @@ export function AppSidebar() {
     <Sidebar collapsible="icon">
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel className="flex items-center gap-2 px-2">
-            <LacaLogo className="h-6 w-6" />
-            {open && <span className="font-semibold">Laca Financeiro</span>}
-          </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               {menuItems.map((item) => (
