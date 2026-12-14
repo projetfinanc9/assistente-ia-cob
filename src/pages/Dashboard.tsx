@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const FUSO = "America/Sao_Paulo";
+const EVENTOS_POR_PAGINA = 6;
 const numero = new Intl.NumberFormat("pt-BR");
 const diaLongo = new Intl.DateTimeFormat("pt-BR", { dateStyle: "long", timeZone: FUSO });
 const diaCurto = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", timeZone: FUSO });
@@ -135,6 +136,7 @@ const Dashboard = () => {
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
   const [filtro, setFiltro] = useState("tudo");
+  const [pagina, setPagina] = useState(1);
 
   async function consultar(tipo: "atividade" | "periodo", inicio = "", fim = "") {
     if (carregando || !chave.trim()) return;
@@ -161,8 +163,12 @@ const Dashboard = () => {
         return;
       }
       if (!resposta.ok) throw new Error();
-      if (tipo === "atividade") setPainel(await resposta.json());
-      else setResumo(await resposta.json());
+      if (tipo === "atividade") {
+        setPainel(await resposta.json());
+        setPagina(1);
+      } else {
+        setResumo(await resposta.json());
+      }
     } catch {
       setErro(tipo === "atividade"
         ? "Não foi possível consultar a atividade de cobranças. Tente novamente."
@@ -185,8 +191,10 @@ const Dashboard = () => {
   ];
   const eventos = (painel?.atividade ?? [])
     .filter(item => filtro === "tudo" || filtro === item.tipo)
-    .sort((a, b) => Date.parse(b.data) - Date.parse(a.data))
-    .slice(0, 6);
+    .sort((a, b) => Date.parse(b.data) - Date.parse(a.data));
+  const totalPaginas = Math.ceil(eventos.length / EVENTOS_POR_PAGINA);
+  const inicioPagina = (pagina - 1) * EVENTOS_POR_PAGINA;
+  const eventosDaPagina = eventos.slice(inicioPagina, inicioPagina + EVENTOS_POR_PAGINA);
 
   return (
     <section className="mx-auto max-w-[1450px] space-y-5 px-4 py-6 md:px-8 lg:px-10" aria-busy={carregando}>
@@ -256,7 +264,10 @@ const Dashboard = () => {
             <CardTitle className="text-lg">Atividade recente</CardTitle>
             <select className="h-9 rounded-md border border-input bg-background px-2 text-sm"
               aria-label="Filtrar atividade" value={filtro} disabled={!painel}
-              onChange={(event) => setFiltro(event.target.value)}>
+              onChange={(event) => {
+                setFiltro(event.target.value);
+                setPagina(1);
+              }}>
               <option value="tudo">Todos os eventos</option>
               <option value="envio">Envios</option>
               <option value="resposta">Respostas</option>
@@ -264,15 +275,28 @@ const Dashboard = () => {
           </CardHeader>
           {painel && eventos.length > 0 ? (
             <ul className="divide-y border-t">
-              {eventos.map(evento => <LinhaAtividade key={`${evento.tipo}/${evento.id}`} evento={evento} hoje={painel.hoje} />)}
+              {eventosDaPagina.map(evento => <LinhaAtividade key={`${evento.tipo}/${evento.id}`} evento={evento} hoje={painel.hoje} />)}
             </ul>
           ) : (
             <p className="border-t px-4 py-4 text-sm text-muted-foreground sm:px-5">
               {painel ? "Nenhum evento encontrado." : "Consulte o Dashboard para ver os últimos eventos."}
             </p>
           )}
-          <div className="border-t px-4 py-3 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 sm:px-5">
             <Link to="/history" className="text-sm font-semibold text-accent-foreground hover:underline dark:text-secondary">Abrir histórico completo</Link>
+            {totalPaginas > 1 && (
+              <nav aria-label="Páginas da atividade recente" className="flex items-center gap-2">
+                <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs"
+                  disabled={pagina <= 1} onClick={() => setPagina(pagina - 1)}>
+                  Anterior
+                </Button>
+                <span className="text-xs tabular-nums" aria-live="polite">Página {pagina}</span>
+                <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs"
+                  disabled={pagina >= totalPaginas} onClick={() => setPagina(pagina + 1)}>
+                  Próxima
+                </Button>
+              </nav>
+            )}
           </div>
         </Card>
 
