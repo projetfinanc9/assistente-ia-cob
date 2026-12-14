@@ -216,6 +216,9 @@ def inicio_historico() -> datetime | None:
     raise HTTPException(503, "O início do histórico de cobranças está inválido.")
 
 
+LIMITE_ATIVIDADE_POR_TIPO = 30
+
+
 @router.get("/dashboard/atividade", dependencies=[Depends(autorizar_previa)])
 def atividade_dashboard(response: Response):
     response.headers["Cache-Control"] = "no-store"
@@ -244,12 +247,12 @@ def atividade_dashboard(response: Response):
         ).gte("recebido_em", inicio_do_dia.isoformat()).lt("recebido_em", fim_do_dia.isoformat()).limit(1).execute().count
         envios_recentes = com_corte(
             db.table(TABELA).select(f"{campos_envio},status,criado_em"), "criado_em"
-        ).order("criado_em", desc=True).order("lote_id").order("cliente_id").limit(6).execute().data
+        ).order("criado_em", desc=True).order("lote_id").order("cliente_id").limit(LIMITE_ATIVIDADE_POR_TIPO).execute().data
         respostas_recentes = com_corte(
             db.table("zenvia_respostas_manuais").select(
                 f"id,texto,recebido_em,envio:zenvia_envios_manuais!inner({campos_envio},criado_em)"
             ), "envio.criado_em",
-        ).order("recebido_em", desc=True).order("id").limit(6).execute().data
+        ).order("recebido_em", desc=True).order("id").limit(LIMITE_ATIVIDADE_POR_TIPO).execute().data
         agendamentos = db.table(AGENDAMENTOS).select(
             "id,agendado_em,quantidade,nome_modelo,centro_custo:lote->>centro_custo", count="exact"
         ).eq("instancia", instancia_sienge()).eq("status", "pendente").gte(
