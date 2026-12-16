@@ -1,3 +1,4 @@
+import { mostrarLaura, useLaura } from "@/useLaura";
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -6,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Settings as SettingsIcon, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
 
 const Settings = () => {
+  const exibirLaura = useLaura();
   const [config, setConfig] = useState({
     subdomain: "",
     username: "",
@@ -101,6 +103,13 @@ const Settings = () => {
         </p>
       </div>
 
+      <Card className="p-5">
+        <label className="flex items-center gap-3 font-medium">
+          <input type="checkbox" checked={exibirLaura} onChange={e=>mostrarLaura(e.target.checked)} />
+          Mostrar simulador da Laura neste navegador
+        </label>
+        <p className="mt-2 text-sm text-muted-foreground">Esta opção só altera a visibilidade do simulador. Não afeta o WhatsApp.</p>
+      </Card>
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">

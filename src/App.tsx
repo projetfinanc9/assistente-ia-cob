@@ -1,3 +1,6 @@
+import { useLaura } from "./useLaura";
+import { lazy, Suspense } from "react";
+const Laura = lazy(() => import("./pages/Laura"));
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -14,7 +17,9 @@ import DashboardLayout from "./layouts/DashboardLayout";
 
 const queryClient = new QueryClient();
 
-const App = () => (
+const App = () => {
+  const exibirLaura = useLaura();
+  return (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <Toaster />
@@ -29,6 +34,7 @@ const App = () => (
             <Route path="cobranca-config" element={<CobrancaConfig key="cobranca" />} />
             <Route path="enterprises" element={<Enterprises />} />
             <Route path="whatsapp-configs" element={<WhatsAppConfigs />} />
+            <Route path="laura" element={exibirLaura ? <Suspense fallback={<p>Carregando…</p>}><Laura /></Suspense> : <Navigate to="/settings" replace />} />
             <Route path="settings" element={<Settings />} />
           </Route>
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
@@ -39,4 +45,5 @@ const App = () => (
   </QueryClientProvider>
 );
 
+};
 export default App;

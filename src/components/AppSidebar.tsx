@@ -1,4 +1,5 @@
-import { Home, Settings, History, Bell, CircleAlert, Moon, Sun } from "lucide-react";
+import { useLaura } from "@/useLaura";
+import { Bot, Home, Settings, History, Bell, CircleAlert, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { NavLink } from "react-router-dom";
 import {
@@ -17,11 +18,13 @@ const menuItems = [
   { title: "Histórico", url: "/history", icon: History },
   { title: "Inadimplência", url: "/inadimplencia", icon: CircleAlert },
   { title: "Cobrança", url: "/cobranca-config", icon: Bell },
+  { title: "Laura · Simulador", url: "/laura", icon: Bot },
   { title: "Configurações", url: "/settings", icon: Settings },
 ];
 
 export function AppSidebar() {
   const { theme, setTheme } = useTheme();
+  const exibirLaura = useLaura();
   const temaEscuro = theme === "dark";
 
   return (
@@ -30,7 +33,7 @@ export function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
-              {menuItems.map((item) => (
+              {menuItems.filter(item => exibirLaura || item.url !== "/laura").map((item) => (
                 <SidebarMenuItem key={item.title}>
                   <SidebarMenuButton asChild>
                     <NavLink
