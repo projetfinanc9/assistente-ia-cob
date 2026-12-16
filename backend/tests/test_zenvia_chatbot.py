@@ -129,13 +129,13 @@ class ChatbotTest(unittest.TestCase):
             return {"urlReport": PDF}
         raise AssertionError(caminho)
 
-    def receber(self, mensagem, *, id_evento=None, telefone=CLIENTE, chave="webhook-ficticio"):
+    def receber(self, mensagem, *, id_evento=None, telefone=CLIENTE, chave="webhook-ficticio", remetente=REMETENTE):
         self.sequencia += 1
         return self.http.post("/webhook/respostas", headers={"X-Constru-Webhook-Key": chave}, json={
             "type": "MESSAGE",
             "message": {
                 "id": id_evento or f"mensagem-{self.sequencia}",
-                "direction": "IN", "channel": "whatsapp", "from": telefone, "to": REMETENTE,
+                "direction": "IN", "channel": "whatsapp", "from": telefone, "to": remetente,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "contents": [{"type": "text", "text": mensagem}],
             },
@@ -143,6 +143,101 @@ class ChatbotTest(unittest.TestCase):
 
     def conteudo(self):
         return self.zenvia.call_args.kwargs["json"]["contents"][0]
+
+    def test_laura_piloto_independente_e_validacao_unica(self):
+        canal = {"empresa": 1, "empreendimento": 53, "centro": 53, "ativo": True, "piloto": CLIENTE}
+        os.environ.update(LACA_LAURA_ATIVA="1", LACA_LAURA_CANAIS=json.dumps({REMETENTE: canal}),
+                          LACA_CHATBOT_ATIVO="0", LACA_CHATBOT_TELEFONES_PILOTO="")
+        with patch("laura_piloto.consultar_ia", return_value=("inicio","Olá")) as ia:
+            respostas.verificar_piloto_laura()
+            respostas.verificar_piloto_laura()
+            ia.assert_called_once()
+        self.zenvia.assert_not_called()
+        self.assertIsNone(chatbot.configuracao(REMETENTE, "5591000000002"))
+        self.assertIsNone(chatbot.configuracao("5591000000002", CLIENTE))
+        self.assertEqual(self.receber("oi"), 204)
+        self.zenvia.assert_called_once()
+        os.environ["LACA_LAURA_ATIVA"] = "0"
+        self.assertIsNone(chatbot.configuracao(REMETENTE, CLIENTE))
+
+    def test_laura_multicanal_mesmo_cliente_sessoes_distintas(self):
+        canais = {f"559100000001{i}": {"empresa": 20+i, "empreendimento": 30+i, "centro": 40+i,
+                  "ativo": True, "piloto": CLIENTE} for i in range(5)}
+        os.environ.update(LACA_LAURA_ATIVA="1", LACA_LAURA_CANAIS=json.dumps(canais))
+        for i, numero in enumerate(canais):
+            self.assertEqual(chatbot.configuracao(numero, CLIENTE)["empresa"], 20+i)
+            self.receber("sair" if not i else "oi", remetente=numero)
+            self.assertEqual(self.zenvia.call_args.kwargs["json"]["from"], numero)
+        self.assertEqual(len(self.db.tabelas[chatbot.SESSOES]), 5)
+        self.assertEqual(self.zenvia.call_count, 5)
+        self.receber("oi", remetente=next(iter(canais)))
+        self.assertEqual(self.zenvia.call_count, 5)
+        self.sienge.assert_not_called()
+
+    def test_laura_bloqueia_duplicidade_e_canal_inativo(self):
+        a, b = "5591000000010", "5591000000011"
+        item = {"empresa": 22, "empreendimento": 33, "centro": 44, "ativo": True, "piloto": CLIENTE}
+        os.environ["LACA_LAURA_ATIVA"] = "1"
+        for override in [{"empresa": 23}, {"empreendimento": 34}, {"empresa": 23, "empreendimento": 34, "centro": 0}]:
+            os.environ["LACA_LAURA_CANAIS"] = json.dumps({a:item,b:{**item,**override}})
+            self.assertIsNone(chatbot.configuracao(a, CLIENTE))
+        os.environ["LACA_LAURA_CANAIS"] = json.dumps({a:{**item, "ativo":False}})
+        self.assertIsNone(chatbot.configuracao(a, CLIENTE))
+        self.assertIsNone(chatbot.configuracao(b, CLIENTE))
+
+    def ativar_laura(self):
+        os.environ.update(LACA_CHATBOT_MODO="laura58", LACA_LAURA_ATIVA="1",
+                          LACA_LAURA_REMETENTE=REMETENTE,
+                          LACA_CHATBOT_CANAIS=json.dumps({REMETENTE: {"empresa": 58}}))
+
+    def test_laura_fluxo_sem_creditos(self):
+        self.ativar_laura()
+        for pergunta, trecho in [("Quanto está em atraso?", "850,00"), ("E a outra?", "920,00"),
+                                  ("Quantas parcelas em aberto?", "1.770,00"),
+                                  ("segunda via", "desativada"), ("Já paguei", "conferir"),
+                                  ("Quero negociar", "avaliar"), ("sair", "encerrar")]:
+            self.assertEqual(self.receber(pergunta), 204)
+            payload = self.zenvia.call_args.kwargs["json"]
+            self.assertEqual(payload["to"], CLIENTE)
+            self.assertIn(trecho, payload["contents"][0]["text"])
+        self.receber("oi")
+        self.assertEqual(self.zenvia.call_count, 7)
+        self.sienge.assert_not_called()
+        self.smtp.assert_not_called()
+
+    def test_laura_nao_duplica_e_exige_escopo(self):
+        self.ativar_laura()
+        self.receber("Olá", id_evento="unico")
+        self.receber("Olá", id_evento="unico")
+        self.assertEqual(self.zenvia.call_count, 1)
+        for alteracao in [dict(LACA_LAURA_ATIVA="0"), dict(LACA_LAURA_REMETENTE="outro"),
+                          dict(LACA_CHATBOT_CANAIS=json.dumps({REMETENTE: {"empresa": 7}})),
+                          dict(LACA_CHATBOT_TELEFONES_PILOTO=CLIENTE+",5591000000002")]:
+            with patch.dict(os.environ, alteracao):
+                self.assertIsNone(chatbot.configuracao(REMETENTE, CLIENTE))
+
+    def test_laura_preserva_registro_de_resposta_fora_do_piloto(self):
+        self.ativar_laura()
+        outro = "5591000000002"
+        self.db.tabelas[respostas.ENVIOS] = {"a": {
+            "status": "aceito", "remetente": REMETENTE, "dados_mensagem->>telefone": outro,
+            "lote_id": "lote", "cliente_id": "outro", "resposta_automatica": False}}
+        self.assertEqual(self.receber("Recebi o lembrete", telefone=outro), 204)
+        self.assertEqual(self.db.tabelas[respostas.RESPOSTAS]["mensagem-1"]["texto"], "Recebi o lembrete")
+        self.zenvia.assert_not_called()
+
+    def test_laura_ia_simulada(self):
+        self.ativar_laura()
+        os.environ["LACA_LAURA_OPENAI_KEY"] = "teste"
+        with patch("laura_piloto.requests.get") as obter, patch("laura_piloto.requests.post") as api, patch.object(chatbot, "responder") as enviar:
+            obter.return_value.json.return_value = {"model": "gpt-5.4-mini", "instructions": "Laura"}
+            api.return_value.json.return_value = {"output": [{"content": [{"type": "output_text",
+                "text": json.dumps({"assunto": "vencidas", "texto": "valor inventado"})}]}]}
+            self.receber("tem algo pendente por aí?")
+            self.assertIn("850,00", enviar.call_args.args[-1]["text"])
+            self.assertNotIn(CLIENTE, str(api.call_args))
+            self.receber(CPF)
+            api.assert_called_once()
 
     def test_standby_preserva_webhook_de_cobranca(self):
         del os.environ["LACA_CHATBOT_ATIVO"]

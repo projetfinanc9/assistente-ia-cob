@@ -35,6 +35,8 @@ from urllib.parse import urlsplit
 from httpx import HTTPError
 from postgrest.exceptions import APIError
 import requests
+from laura_piloto import conversar
+from laura_canais import canal_piloto, carregar_canais
 
 from zenvia_piloto import MESSAGES_URL, saldo_aberto
 
@@ -54,9 +56,17 @@ DOCUMENTOS = {
 
 
 def configuracao(remetente: str, telefone: str) -> dict | None:
-    if os.getenv("LACA_CHATBOT_ATIVO") != "1":
-        return None
     if not os.getenv("ZENVIA_API_TOKEN") or len(os.getenv("LACA_CHATBOT_SEGREDO", "")) < 32:
+        return None
+    # O piloto tem sua própria lista explícita. Não habilitar outros modos para o telefone de teste.
+    try:
+        if os.getenv("LACA_LAURA_ATIVA") == "1" and os.getenv("LACA_LAURA_CANAIS"):
+            vinculo = canal_piloto(carregar_canais(os.environ["LACA_LAURA_CANAIS"]), remetente, telefone)
+            if vinculo:
+                return {**vinculo, "modo": "laura_multi", "ia": bool(os.getenv("LACA_LAURA_OPENAI_KEY"))}
+    except (ValueError, TypeError):
+        pass
+    if os.getenv("LACA_CHATBOT_ATIVO") != "1":
         return None
     piloto = {x.strip() for x in os.getenv("LACA_CHATBOT_TELEFONES_PILOTO", "").split(",") if x.strip()}
     if telefone not in piloto:
@@ -66,6 +76,12 @@ def configuracao(remetente: str, telefone: str) -> dict | None:
         if not isinstance(canal, dict):
             return None
         modo = os.getenv("LACA_CHATBOT_MODO", "documentos")
+        if modo == "laura58":
+            if (canal.get("empresa") != 58 or piloto != {telefone}
+                    or os.getenv("LACA_LAURA_REMETENTE") != remetente
+                    or os.getenv("LACA_LAURA_ATIVA") != "1"):
+                return None
+            return {"modo": modo, "ia": bool(os.getenv("LACA_LAURA_OPENAI_KEY"))}
         if modo == "menu":
             return {"modo": "menu"}
         resend = bool(os.getenv("LACA_CHATBOT_RESEND_API_KEY") and os.getenv("LACA_CHATBOT_EMAIL_REMETENTE"))
@@ -355,7 +371,10 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
             if not criada:
                 return
 
-        if estado.get("etapa") == "bloqueado":
+        if canal["modo"] in ("laura58", "laura_multi"):
+            novo, fala = conversar(estado, entrada, canal["ia"])
+            conteudo = texto(fala) if fala else None
+        elif estado.get("etapa") == "bloqueado":
             novo, conteudo = estado, texto("A validação está bloqueada temporariamente. Procure o Financeiro.")
         else:
             novo, conteudo = avancar(chave, estado, entrada, telefone, canal)
@@ -365,7 +384,9 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
                                     "ocupado_ate": agora_utc().isoformat()}).eq(
             "id", chave
         ).eq("revisao", revisao).execute().data
-        if atualizada:
+        if atualizada and conteudo:
+            if canal["modo"] in ("laura58", "laura_multi") and configuracao(remetente, telefone) != canal:
+                return
             responder(remetente, telefone, evento, conteudo)
     except (APIError, HTTPError, OSError, requests.RequestException, ValueError, AttributeError, TypeError):
         log.warning("Chatbot: não foi possível concluir o atendimento.")
@@ -383,6 +404,10 @@ def encaminhar_chatbot(db, tarefas, remetente: str, telefone: str, evento: str,
         return dados_de_validacao
     chave = (digest("verificacao-ccontrol", remetente, telefone)
              if canal["modo"] == "verificacao" else digest(remetente, telefone))
+    if canal["modo"] == "laura58":
+        chave = digest("laura58", remetente, telefone)
+    if canal["modo"] == "laura_multi":
+        chave = digest("laura_multi", remetente, telefone, canal["empresa"], canal["empreendimento"], canal["centro"])
     linhas = db.table(SESSOES).select("estado,revisao,expira_em,ocupado_ate").eq("id", chave).limit(1).execute().data
     sessao = linhas[0] if linhas else None
     tarefas.add_task(tratar, db, chave, sessao, remetente, telefone, evento, entrada, canal)

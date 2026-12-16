@@ -76,6 +76,43 @@ def registrar_webhook_no_deploy():
 router.add_event_handler("startup", registrar_webhook_no_deploy)
 
 
+def verificar_piloto_laura():
+    """Teste interno sem mensagens externas. A reserva no banco limita a uma chamada paga por piloto."""
+    if os.getenv("LACA_LAURA_ATIVA") != "1" or not os.getenv("LACA_LAURA_CANAIS"):
+        return
+    from laura_canais import carregar_canais
+    from laura_piloto import consultar_ia
+    from zenvia_chatbot import configuracao, digest, EVENTOS, SESSOES
+    etapa = "configuração"
+    try:
+        canais = carregar_canais(os.environ["LACA_LAURA_CANAIS"])
+        if not webhook_configurado() or not any(
+            (configuracao(numero, item.get("piloto")) or {}).get("modo") == "laura_multi"
+            for numero, item in canais.items() if item.get("ativo") is True
+        ):
+            raise ValueError()
+        etapa = "sessões"
+        db = banco()
+        db.table(SESSOES).select("revisao").limit(1).execute()
+        etapa = "eventos"
+        teste = digest("laura-validacao-flores-v1")
+        reserva = db.table(EVENTOS).upsert({"id": teste}, on_conflict="id", ignore_duplicates=True).execute().data
+        logger.info("Laura piloto: configuração e banco disponíveis.")
+        if reserva:
+            etapa = "OpenAI"
+            _, fala = consultar_ia("Oi, boa tarde! Como você se chama?", "inicio")
+            if not fala:
+                raise ValueError()
+            logger.info("Laura piloto: teste OpenAI concluído sem envio externo ao WhatsApp.")
+    except Exception as exc:
+        # A indisponibilidade do piloto não pode impedir a inicialização do financeiro.
+        logger.warning("Laura piloto: falha em %s (%s, HTTP %s).", etapa, type(exc).__name__,
+                       getattr(getattr(exc, "response", None), "status_code", "-"))
+
+
+router.add_event_handler("startup", verificar_piloto_laura)
+
+
 def autorizar_webhook(chave: Annotated[str | None, Header(alias="X-Constru-Webhook-Key")] = None):
     esperada = os.getenv("ZENVIA_WEBHOOK_KEY")
     if not esperada or not chave or not compare_digest(chave.encode(), esperada.encode()):

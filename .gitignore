@@ -35,3 +35,8 @@ __pycache__/
 
 # Cache
 backend/cache/
+
+.venv-laura/
+.dist-laura/
+.dist-laura-prod-check/
+backend/.env.laura-flores.local
