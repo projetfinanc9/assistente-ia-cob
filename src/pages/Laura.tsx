@@ -2,12 +2,14 @@ import { simular } from "./simularLaura";
 import Canais, { mapa, type Canal } from "./CanaisLaura";
 import { useState, useCallback } from "react";
 import { Bot, RotateCcw, Send, ShieldCheck } from "lucide-react";
+import CaixaLaura from "./CaixaLaura";
 
 const exemplos = ["Quanto está em atraso?", "E a outra?", "Quantas parcelas em aberto?", "Já paguei", "Quero negociar", "Segunda via", "Sair"];
 type Linha = { tipo: "cliente" | "laura" | "sistema"; texto: string };
 const inicio: Linha = { tipo: "laura", texto: "Oi! Sou a Laura, assistente virtual da LACA. Como posso ajudar?" };
 
 export default function Laura() {
+  const [aba, escolherAba] = useState<"caixa" | "simulador">("caixa");
   const [piloto, perfil] = useState(true);
   const [linhas, atualizar] = useState<Linha[]>([inicio]);
   const [texto, escrever] = useState("");
@@ -40,8 +42,12 @@ export default function Laura() {
     } finally { aguardar(false); }
   }
   return <div className="mx-auto max-w-5xl p-4 md:p-8">
-    <p className="text-xs font-bold tracking-widest text-teal-700">LACA FINANCEIRO &nbsp; / &nbsp; HOMOLOGAÇÃO</p>
     <h1 className="mt-2 text-3xl font-bold">Assistente IA · Laura</h1>
+    <nav aria-label="Laura" className="my-4 flex gap-2">
+      <button type="button" aria-pressed={aba === "caixa"} onClick={() => escolherAba("caixa")} className="rounded-md border px-3 py-2 text-sm aria-pressed:bg-muted">Atendimentos</button>
+      <button type="button" aria-pressed={aba === "simulador"} onClick={() => escolherAba("simulador")} className="rounded-md border px-3 py-2 text-sm aria-pressed:bg-muted">Simulador</button>
+    </nav>
+    {aba === "caixa" ? <CaixaLaura /> : <>
     <p className="mt-2 text-sm text-muted-foreground">Cenário fictício de 16/12/2026 · Respostas programadas, sem envio de mensagens.</p>
     <fieldset disabled={ocupado}><Canais salvar={salvar}/></fieldset>
     <div className="mt-6 grid gap-5 md:grid-cols-[250px_1fr]">
@@ -70,5 +76,6 @@ export default function Laura() {
         </form>
       </section>
     </div>
+    </>}
   </div>;
 }
