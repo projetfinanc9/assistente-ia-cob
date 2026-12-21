@@ -1,3 +1,4 @@
+import { InstalarApp } from "./InstalarApp";
 import { MinhaSenha } from "./MinhaSenha";
 import {useIndicadores} from "@/Indicadores";
 import {Bot,Home,Settings,History,Send,Moon,Sun,MessagesSquare,ChevronDown,Bell,ClockAlert,LogOut} from "lucide-react";
@@ -42,6 +43,7 @@ export function AppSidebar(){
     </SidebarContent>
     <SidebarFooter className="border-t">
       {pode("admin")&&item("/settings","Configurações",Settings,["/settings","/usuarios","/enterprises","/whatsapp-configs","/laura"].includes(pathname))}
+      <InstalarApp />
       <MinhaSenha />
       <SidebarMenuButton tooltip="Alterar tema" onClick={()=>setTheme(theme==="dark"?"light":"dark")}>{theme==="dark"?<Sun/>:<Moon/>}<span>{theme==="dark"?"Tema claro":"Tema escuro"}</span></SidebarMenuButton>
       <SidebarMenuButton tooltip="Sair" onClick={sair}><LogOut/><span>Sair</span></SidebarMenuButton>

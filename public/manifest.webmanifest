@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "LACA Financeiro",
+  "short_name": "LACA Financeiro",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#2f4b79",
+  "background_color": "#e8ebed",
+  "icons": [
+    { "src": "/laca-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/laca-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
