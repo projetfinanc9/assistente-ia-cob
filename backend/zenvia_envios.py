@@ -13,7 +13,7 @@ from urllib.parse import quote, urlsplit
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response, Request
 from httpx import HTTPError
 from postgrest.exceptions import APIError
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, ValidationError
@@ -22,10 +22,12 @@ import requests
 from zenvia_boleto_pdf import link_com_nome, router as pdf_router
 from zenvia_piloto import RespostaZenvia, autorizar_previa, enviar_template, listar_clientes_cobranca, listar_clientes_inadimplencia
 from zenvia_respostas import router as respostas_router, webhook_configurado
+from laura_atendimento import router as laura_router
 
 router = APIRouter(prefix="/zenvia/cobranca-manual", tags=["Cobrança manual"])
 router.include_router(respostas_router)
 router.include_router(pdf_router)
+router.include_router(laura_router)
 TABELA = "zenvia_envios_manuais"
 AGENDAMENTOS = "zenvia_agendamentos"
 log = logging.getLogger(__name__)
@@ -237,7 +239,7 @@ def atividade_dashboard(response: Response):
     def com_corte(consulta, campo):
         return consulta.gte(campo, desde.isoformat()) if desde else consulta
 
-    campos_envio = "lote_id,cliente_id,remetente,modelo,dados_mensagem"
+    campos_envio = "lote_id,cliente_id,remetente,modelo,criado_por,agendado,dados_mensagem"
     try:
         tentativas = envios_de_hoje().execute().count
         aceitas = envios_de_hoje().eq("status", "aceito").execute().count
@@ -280,6 +282,7 @@ def atividade_dashboard(response: Response):
             "cliente": dados.get("cliente") or f"Cliente #{registro['cliente_id']}",
             "mensagem": dados.get("texto"),
             "tem_boleto": bool(dados.get("anexo")),
+            "criado_por": registro.get("criado_por"), "agendado": registro.get("agendado"),
         }
 
     empreendimentos = {str(codigo): nome for codigo, (nome, _) in VINCULOS_EMPREENDIMENTOS.items()}
@@ -316,7 +319,7 @@ def listar_historico(response: Response, pagina: int, busca: str, remetente_id: 
     inicio = (pagina - 1) * tamanho
     try:
         consulta = supabase.table(TABELA).select(
-            "lote_id,cliente_id,remetente,modelo,status,mensagem_id,criado_em,dados_mensagem,"
+            "lote_id,cliente_id,remetente,modelo,status,mensagem_id,criado_em,criado_por,agendado,dados_mensagem,"
             "ultimas_respostas:zenvia_respostas_manuais(texto,recebido_em)"
         ).eq("status", "aceito").limit(1, foreign_table="ultimas_respostas")
         # A ordem do relacionamento é independente da ordem da lista de envios.
@@ -528,10 +531,12 @@ def validar_boletos(lote: Lote, response: Response):
 
 
 def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, modelo: Modelo, token: str, dia: str,
-                   texto_template: str | None = None, telefones: dict[str, str | None] | None = None):
+                   texto_template: str | None = None, telefones: dict[str, str | None] | None = None,
+                   criado_por=None, agendado=False):
     id_cliente = destino.id
     registro = {
         "lote_id": str(lote.id), "cliente_id": id_cliente, "remetente": lote.remetente,
+        "criado_por": criado_por, "agendado": agendado,
         "modelo": modelo.id, "versao": destino.versao, "dia": dia, "status": "processando",
     }
     if lote.resposta_automatica is not None:
@@ -635,7 +640,7 @@ def banco_agendamentos():
     return supabase
 
 
-def enviar_lote(supabase, lote: Lote, modelo: Modelo, token: str, dia: str, progresso=None):
+def enviar_lote(supabase, lote: Lote, modelo: Modelo, token: str, dia: str, progresso=None, criado_por=None, agendado=False):
     clientes = consultar_clientes_do_lote(lote)
     texto_template = consultar_texto_template(token, modelo.id)
     try:
@@ -645,7 +650,8 @@ def enviar_lote(supabase, lote: Lote, modelo: Modelo, token: str, dia: str, prog
             if progresso and indice % 5 == 0:
                 progresso()
             resultado = enviar_cliente(
-                supabase, envio, destino, clientes.get(destino.id), modelo, token, dia, texto_template, telefones
+                supabase, envio, destino, clientes.get(destino.id), modelo, token, dia, texto_template, telefones,
+                criado_por=criado_por, agendado=agendado
             )
             resultados.append({**resultado, **identificacao})
         return {"resultados": resultados}
@@ -654,10 +660,11 @@ def enviar_lote(supabase, lote: Lote, modelo: Modelo, token: str, dia: str, prog
 
 
 @router.post("/enviar", dependencies=[Depends(autorizar_previa)])
-def enviar(lote: Lote, chave_envio: SegredoEnvio = None):
+def enviar(lote: Lote, request: Request, chave_envio: SegredoEnvio = None):
     verificar_chave_envio(chave_envio)
     db, modelo, token = contexto_envio(lote)
-    return enviar_lote(db, lote, modelo, token, datetime.now(FUSO_COBRANCA).date().isoformat())
+    return enviar_lote(db, lote, modelo, token, datetime.now(FUSO_COBRANCA).date().isoformat(),
+                       criado_por=request.state.perfil["email"])
 
 
 def instancia_sienge() -> str:
@@ -667,7 +674,7 @@ def instancia_sienge() -> str:
 
 
 @router.post("/agendamentos", status_code=201, dependencies=[Depends(autorizar_previa)])
-def agendar(lote: Agendamento, chave_envio: SegredoEnvio = None):
+def agendar(lote: Agendamento, chave_envio: SegredoEnvio = None, request: Request = None):
     if not agendamento_habilitado():
         raise HTTPException(503, "O agendamento ainda não foi configurado.")
     verificar_chave_envio(chave_envio)
@@ -681,7 +688,8 @@ def agendar(lote: Agendamento, chave_envio: SegredoEnvio = None):
             raise HTTPException(422, f"Selecione as parcelas com vencimento em {vencimento:%d/%m/%Y}.")
     dados = lote.model_dump(mode="json", exclude={"agendado_em"})
     instante = lote.agendado_em.astimezone(timezone.utc)
-    registro = {"id": str(lote.id), "agendado_em": instante.isoformat(), "lote": dados,
+    registro = {"criado_por": request.state.perfil["email"] if request else None,
+                "id": str(lote.id), "agendado_em": instante.isoformat(), "lote": dados,
                 "instancia": instancia_sienge(), "quantidade": sum(len(item.boletos or [None]) for item in lote.clientes),
                 "nome_modelo": modelo.nome}
     try:
@@ -747,7 +755,8 @@ def executar_agendamento(db, item: dict):
                 if not atualizados:
                     raise RuntimeError("A reserva do agendamento foi perdida.")
 
-            resultados = enviar_lote(db, lote, modelo, token, agora.isoformat(), manter_reserva)["resultados"]
+            resultados = enviar_lote(db, lote, modelo, token, agora.isoformat(), manter_reserva,
+                                     criado_por=item.get("criado_por"), agendado=True)["resultados"]
             resumo = {status: sum(x["status"] == status for x in resultados) for status in
                       ("aceito", "ignorado", "recusado", "incerto", "processando")}
             status = "conferir" if resumo["incerto"] or resumo["processando"] else "concluido"

@@ -1,3 +1,4 @@
+import { apiFetch } from "@/acesso";
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -47,7 +48,7 @@ export default function WhatsAppConfigs() {
   const loadConfigs = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`${API_URL}/whatsapp-configs`);
+      const response = await apiFetch(`${API_URL}/whatsapp-configs`);
       const data = await response.json();
       
       if (data.success) {
@@ -94,7 +95,7 @@ export default function WhatsAppConfigs() {
       let response;
       if (editingConfig) {
         // Atualizar
-        response = await fetch(`${API_URL}/whatsapp-configs/${editingConfig.id}`, {
+        response = await apiFetch(`${API_URL}/whatsapp-configs/${editingConfig.id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -104,7 +105,7 @@ export default function WhatsAppConfigs() {
         });
       } else {
         // Criar
-        response = await fetch(`${API_URL}/whatsapp-configs`, {
+        response = await apiFetch(`${API_URL}/whatsapp-configs`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
@@ -131,7 +132,7 @@ export default function WhatsAppConfigs() {
     if (!confirm('Tem certeza que deseja deletar esta configuração?')) return;
     
     try {
-      const response = await fetch(`${API_URL}/whatsapp-configs/${configId}`, {
+      const response = await apiFetch(`${API_URL}/whatsapp-configs/${configId}`, {
         method: 'DELETE'
       });
       

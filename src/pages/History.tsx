@@ -1,3 +1,4 @@
+import { apiFetch } from "@/acesso";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -19,6 +20,8 @@ const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
 interface EnvioZenvia {
   lote_id: string;
+  criado_por?: string;
+  agendado?: boolean;
   cliente_id: string;
   remetente: string;
   modelo: string;
@@ -56,7 +59,7 @@ const horarioEnvio = new Intl.DateTimeFormat("pt-BR", {
 });
 
 const HistoricoZenvia = () => {
-  const [chave, setChave] = useState("");
+
   const [envios, setEnvios] = useState<EnvioZenvia[] | null>(null);
   const [pagina, setPagina] = useState(1);
   const [temProxima, setTemProxima] = useState(false);
@@ -81,8 +84,8 @@ const HistoricoZenvia = () => {
     const controlador = new AbortController();
     const lote = encodeURIComponent(detalhes.lote_id);
     const cliente = encodeURIComponent(detalhes.cliente_id);
-    fetch(`${API_URL}/zenvia/cobranca-manual/historico/${lote}/${cliente}/respostas`, {
-      headers: { "X-Zenvia-Preview-Key": chave.trim() },
+    apiFetch(`${API_URL}/zenvia/cobranca-manual/historico/${lote}/${cliente}/respostas`, {
+
       cache: "no-store",
       signal: controlador.signal,
     }).then(async (resposta) => {
@@ -93,25 +96,25 @@ const HistoricoZenvia = () => {
       if (!controlador.signal.aborted) setErroRespostas(true);
     });
     return () => controlador.abort();
-  }, [chave, detalhes]);
+  }, [detalhes]);
 
   const consultar = async (numeroPagina: number, termo = buscaAtiva, empresa = empresaAtiva) => {
     setCarregando(true);
     setErro("");
     try {
-      const resposta = await fetch(`${API_URL}/zenvia/cobranca-manual/historico`, {
+      const resposta = await apiFetch(`${API_URL}/zenvia/cobranca-manual/historico`, {
         method: "POST",
-        headers: { "X-Zenvia-Preview-Key": chave.trim(), "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pagina: numeroPagina, busca: termo, remetente: empresa }),
         cache: "no-store",
       });
       if (resposta.status === 401) {
         setEnvios(null);
-        setChave("");
+
         setBusca("");
         setBuscaAtiva("");
         setEmpresaAtiva("");
-        setErro("Chave de acesso inválida.");
+        setErro("Sessão expirada. Entre novamente.");
         return;
       }
       if (!resposta.ok) throw new Error();
@@ -144,19 +147,8 @@ const HistoricoZenvia = () => {
               void consultar(1);
             }}
           >
-            <div className="space-y-1">
-              <Label htmlFor="chave-historico-zenvia">Chave de acesso da cobrança</Label>
-              <Input
-                id="chave-historico-zenvia"
-                type="password"
-                value={chave}
-                onChange={(event) => setChave(event.target.value)}
-                autoComplete="current-password"
-                disabled={carregando}
-                required
-              />
-            </div>
-            <Button type="submit" disabled={carregando || !chave.trim()}>
+
+            <Button type="submit" disabled={carregando}>
               {carregando ? "Consultando…" : "Consultar envios"}
             </Button>
           </form>
@@ -209,6 +201,7 @@ const HistoricoZenvia = () => {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Data e hora</TableHead>
+                    <TableHead>Responsável</TableHead>
                     <TableHead>Cliente</TableHead>
                     <TableHead>Telefone</TableHead>
                     <TableHead>Mensagem</TableHead>
@@ -222,6 +215,9 @@ const HistoricoZenvia = () => {
                     return (
                     <TableRow key={`${envio.lote_id}-${envio.cliente_id}`}>
                       <TableCell className="whitespace-nowrap">{horarioEnvio.format(new Date(envio.criado_em))}</TableCell>
+                      <TableCell className="max-w-56 break-all">{envio.criado_por || "Sem registro"}
+                        {envio.agendado && <small className="block text-muted-foreground">Envio agendado</small>}
+                      </TableCell>
                       <TableCell>{envio.dados_mensagem?.cliente || `Cliente #${envio.cliente_id}`}</TableCell>
                       <TableCell className="whitespace-nowrap">{envio.dados_mensagem?.telefone || "—"}</TableCell>
                       <TableCell>

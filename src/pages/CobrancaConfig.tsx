@@ -1,3 +1,4 @@
+import { apiFetch } from "@/acesso";
 import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { ChevronDown, ClipboardList, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,7 +38,7 @@ const dataEnvio = new Intl.DateTimeFormat("pt-BR", {
 type FiltrosConsulta =
   { origem: "inadimplencia"; empresa?: number; centro_custo?: number } |
   { origem: "cobranca"; centro_custo: number; inicio: string; fim: string; apenas_vencidas: boolean };
-type Consulta = { chave: string } & FiltrosConsulta;
+type Consulta = FiltrosConsulta;
 const statusEnvio: Record<string, string> = {
   aceito: "Aceito pela Zenvia", recusado: "Recusado", ignorado: "Não enviado",
   incerto: "Aguardando conferência", processando: "Registrado para conferência",
@@ -64,8 +65,6 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const [erro, setErro] = useState("");
   const [revisar, setRevisar] = useState(false);
   const [consulta, setConsulta] = useState<Consulta | null>(null);
-  const [chaveConsulta, setChaveConsulta] = useState("");
-  const [filtrosPendentes, setFiltrosPendentes] = useState<FiltrosConsulta | null>(null);
   const [opcoes, setOpcoes] = useState<Opcoes | null>(null);
   const [remetente, setRemetente] = useState("");
   const [modelo, setModelo] = useState("");
@@ -92,6 +91,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   const modelos = modelosDoRemetente.filter(item => !inadimplencia || item.boleto_dias == null);
   const diasBoleto = modelos.find(item => item.id === modelo)?.boleto_dias;
   const comBoleto = diasBoleto != null;
+  const hojeLocal = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Sao_Paulo"}).format(new Date());
   const diaEnvio = revisar && agendar ? horario.slice(0, 10) : opcoes?.hoje;
   const vencimentoBoleto = diasBoleto != null && diaEnvio
     ? new Date(Date.parse(diaEnvio) + diasBoleto * 86_400_000).toISOString().slice(0, 10)
@@ -115,7 +115,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
 
   useEffect(() => {
     const controle = new AbortController();
-    fetch(`${apiUrl}/zenvia/cobranca-manual/empreendimentos`, { signal: controle.signal }).then(async (resposta) => {
+    apiFetch(`${apiUrl}/zenvia/cobranca-manual/empreendimentos`, { signal: controle.signal }).then(async (resposta) => {
       if (resposta.ok) setEmpreendimentos(await resposta.json());
     }).catch(() => {
       // Os campos de empresa e centro de custo permitem a consulta manual.
@@ -202,21 +202,9 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
       centro_custo: Number(campos.get("centro_custo")),
       inicio: String(campos.get("inicio")),
       fim: String(campos.get("fim")),
-      apenas_vencidas: campos.has("apenas_vencidas"),
+      apenas_vencidas: false,
     };
-    if (!chaveConsulta) {
-      setFiltrosPendentes(filtros);
-      return;
-    }
-    await executarConsulta({ ...filtros, chave: chaveConsulta });
-  }
-
-  async function liberarConsulta(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!filtrosPendentes) return;
-    const chave = String(new FormData(event.currentTarget).get("chave"));
-    setFiltrosPendentes(null);
-    await executarConsulta({ ...filtrosPendentes, chave });
+    await executarConsulta(filtros);
   }
 
   async function executarConsulta(selecionada: Consulta) {
@@ -231,7 +219,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
       fim: selecionada.fim,
       apenas_vencidas: String(selecionada.apenas_vencidas),
     })}`;
-    const headers = { "X-Zenvia-Preview-Key": selecionada.chave };
+    const headers = {};
     setCarregando(true);
     setErro("");
     setClientes(null);
@@ -242,12 +230,10 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     setBusca("");
     setSelecionados(new Set());
     try {
-      const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/${caminho}`, {
+      const resposta = await apiFetch(`${apiUrl}/zenvia/cobranca-manual/${caminho}`, {
         headers,
         cache: "no-store",
       });
-      if (resposta.status === 401) setChaveConsulta("");
-      else if (resposta.ok || resposta.status === 502) setChaveConsulta(selecionada.chave);
       if (!resposta.ok) {
         const dados = await resposta.json();
         setErro(typeof dados.detail === "string" ? dados.detail : "Confira os filtros da consulta.");
@@ -257,7 +243,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
       setParcelasEscolhidas({});
       setExpandidos(new Set());
       setConsulta(selecionada);
-      const catalogo = await fetch(`${apiUrl}/zenvia/cobranca-manual/opcoes`, { headers, cache: "no-store" });
+      const catalogo = await apiFetch(`${apiUrl}/zenvia/cobranca-manual/opcoes`, { headers, cache: "no-store" });
       if (catalogo.ok) {
         const dados: Opcoes = await catalogo.json();
         setOpcoes(dados);
@@ -292,16 +278,16 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
 
   async function validarBoletos() {
     if (!consulta || !comBoleto || validandoBoletos || !todosComParcela) return;
-    const { chave, ...filtros } = consulta;
+    const filtros = consulta;
     setValidandoBoletos(true);
     setBoletosValidados([]);
     setErroEnvio("");
     try {
       const resultados: Resultado[] = [];
       for (let i = 0; i < selecao.length; i += 5) {
-        const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/boletos/validar`, {
+        const resposta = await apiFetch(`${apiUrl}/zenvia/cobranca-manual/boletos/validar`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-Zenvia-Preview-Key": chave },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...filtros, id: lote, remetente, modelo, clientes: selecao.slice(i, i + 5).map(cliente => dadosDestinatario(cliente)) }),
         });
         const dados = await resposta.json();
@@ -326,13 +312,12 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     if (comBoleto && (agendar ? !todosComParcela : !boletosProntos)) return;
     if (agendar && (!horario || inadimplencia || avisoAgendamento)) return;
     if (responderAutomaticamente && (!opcoes.resposta_automatica || !textoResposta.trim())) return;
-    const { chave, ...filtros } = consulta;
+    const filtros = consulta;
     const concluidos = new Set(resultados.map(chaveResultado));
     const pendentes = selecao.map(cliente => dadosDestinatario(cliente, concluidos))
       .filter(item => comBoleto ? item.boletos?.length : !concluidos.has(item.id));
     const headers = {
       "Content-Type": "application/json",
-      "X-Zenvia-Preview-Key": chave,
       "X-Zenvia-Send-Key": chaveEnvio,
     };
     setEnviando(true);
@@ -340,7 +325,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     setErroEnvio("");
     try {
       if (agendar) {
-        const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/agendamentos`, {
+        const resposta = await apiFetch(`${apiUrl}/zenvia/cobranca-manual/agendamentos`, {
           method: "POST",
           headers,
           body: JSON.stringify({
@@ -361,7 +346,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
       }
       for (let i = 0; i < pendentes.length; i += 5) {
         const clientes = pendentes.slice(i, i + 5);
-        const resposta = await fetch(`${apiUrl}/zenvia/cobranca-manual/enviar`, {
+        const resposta = await apiFetch(`${apiUrl}/zenvia/cobranca-manual/enviar`, {
           method: "POST",
           headers,
           body: JSON.stringify({
@@ -390,14 +375,14 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   }
 
   async function carregarAgendamentos(cancelarId?: string) {
-    if (!chaveConsulta || gerenciando) return;
+    if (gerenciando) return;
     setGerenciando(true);
     setErroAgendamentos("");
-    const headers = { "X-Zenvia-Preview-Key": chaveConsulta, "X-Zenvia-Send-Key": chaveCancelar };
+    const headers = { "X-Zenvia-Send-Key": chaveCancelar };
     const url = `${apiUrl}/zenvia/cobranca-manual/agendamentos`;
     try {
       if (cancelarId) {
-        const cancelamento = await fetch(`${url}/${cancelarId}`, { method: "DELETE", headers });
+        const cancelamento = await apiFetch(`${url}/${cancelarId}`, { method: "DELETE", headers });
         if (!cancelamento.ok) {
           const dados = await cancelamento.json();
           setErroAgendamentos(dados.detail ?? "Não foi possível confirmar o cancelamento.");
@@ -405,7 +390,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
           setChaveCancelar("");
         }
       }
-      const resposta = await fetch(url, { headers, cache: "no-store" });
+      const resposta = await apiFetch(url, { headers, cache: "no-store" });
       if (!resposta.ok) throw new Error("O histórico de agendamentos está indisponível.");
       setAgendamentos(await resposta.json());
     } catch {
@@ -465,14 +450,14 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
   return (
     <section className={cn("mx-auto max-w-7xl space-y-6 p-4 md:p-6", mostrarResumo && "pb-36 md:pb-28")}>
       <header>
-        <h1 className="text-3xl font-bold tracking-tight">{inadimplencia ? "Cobrança de inadimplência" : "Cobrança manual"}</h1>
+        <h1 className="text-3xl font-bold tracking-tight">{inadimplencia ? "Cobrança de inadimplência" : "Lembretes"}</h1>
         <p className="mt-1 text-muted-foreground">
           {inadimplencia ? "Consulte os títulos classificados como inadimplentes no Sienge e selecione os clientes para cobrar pela Zenvia."
-            : "Consulte as parcelas em aberto no Sienge e escolha os clientes da cobrança."}
+            : "Selecione vencimentos de hoje em diante para enviar lembretes pelo WhatsApp."}
         </p>
       </header>
 
-      {!inadimplencia && opcoes?.agendamento && chaveConsulta && (
+      {!inadimplencia && opcoes?.agendamento && (
         <Card>
           <CardHeader><CardTitle>Agendamentos da cobrança</CardTitle></CardHeader>
           <CardContent className="space-y-3">
@@ -545,22 +530,16 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="inicio">Vencimento de</Label>
-                    <Input id="inicio" name="inicio" type="date" required />
+                    <Input id="inicio" name="inicio" min={hojeLocal} defaultValue={hojeLocal} type="date" required />
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="fim">Vencimento até</Label>
-                    <Input id="fim" name="fim" type="date" required />
+                    <Input id="fim" name="fim" min={hojeLocal} type="date" required />
                   </div>
                 </>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-4">
-              {!inadimplencia && (
-                <Label className="flex items-center gap-2">
-                  <input name="apenas_vencidas" type="checkbox" className="accent-primary" />
-                  Apenas parcelas vencidas
-                </Label>
-              )}
               <Button type="submit" disabled={carregando}>
                 <Search className="mr-2 h-4 w-4" />{carregando ? "Consultando…" : "Buscar no Sienge"}
               </Button>
@@ -706,20 +685,6 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
           </div>
         </div>
       )}
-
-      <Dialog open={filtrosPendentes !== null} onOpenChange={(aberto) => { if (!aberto) setFiltrosPendentes(null); }}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Liberar consulta</DialogTitle>
-            <DialogDescription>Informe a chave uma vez enquanto esta página estiver aberta.</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={liberarConsulta} className="space-y-3">
-            <Label htmlFor="chave-liberar-consulta">Chave de acesso</Label>
-            <Input id="chave-liberar-consulta" name="chave" type="password" autoComplete="off" required />
-            <Button type="submit">Consultar</Button>
-          </form>
-        </DialogContent>
-      </Dialog>
 
       <Revisao open={revisar} onOpenChange={(aberto) => { if (!enviando && !validandoBoletos) setRevisar(aberto); }}>
         <PainelRevisao className={inadimplencia ? "max-h-[85vh] overflow-auto sm:max-w-xl" :

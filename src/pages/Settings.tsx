@@ -1,3 +1,4 @@
+import { apiFetch } from "@/acesso";
 import { mostrarLaura, useLaura } from "@/useLaura";
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,7 +24,7 @@ const Settings = () => {
   const loadConfig = async () => {
     const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
     try {
-      const response = await fetch(`${API_URL}/config`);
+      const response = await apiFetch(`${API_URL}/config`);
       if (response.ok) {
         const data = await response.json();
         setConfig(prev => ({
@@ -43,7 +44,7 @@ const Settings = () => {
     const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
     try {
-      const response = await fetch(`${API_URL}/config`, {
+      const response = await apiFetch(`${API_URL}/config`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(config),
@@ -67,7 +68,7 @@ const Settings = () => {
     setIsLoading(true);
     const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
     try {
-      const response = await fetch(`${API_URL}/test-sienge`, {
+      const response = await apiFetch(`${API_URL}/test-sienge`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(config),
@@ -97,7 +98,14 @@ const Settings = () => {
   return (
     <div className="p-6 space-y-6">
       <div>
-        <h1 className="text-3xl font-bold mb-2">Configurações do Sienge</h1>
+        <h1 className="text-3xl font-bold mb-4">Configurações</h1>
+        <div className="mb-6 flex flex-wrap gap-2">
+          {exibirLaura && <Button variant="outline" asChild><a href="#/laura">Piloto da Laura</a></Button>}
+          <Button asChild><a href="#/usuarios">Usuários e permissões</a></Button>
+          <Button variant="outline" asChild><a href="#/enterprises">Empreendimentos</a></Button>
+          <Button variant="outline" asChild><a href="#/whatsapp-configs">WhatsApp</a></Button>
+        </div>
+        <h2 className="text-lg font-semibold">Integração com o Sienge</h2>
         <p className="text-muted-foreground">
           Configure suas credenciais do Sienge para integração com o sistema
         </p>

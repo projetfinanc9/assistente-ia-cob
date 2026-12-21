@@ -269,6 +269,7 @@ def responder(remetente: str, telefone: str, evento: str, conteudo: dict):
     )
     if not 200 <= resposta.status_code < 300:
         log.warning("Chatbot: a Zenvia não aceitou a resposta HTTP %s.", resposta.status_code)
+    return 200 <= resposta.status_code < 300
 
 
 def avancar(chave: str, estado: dict, entrada: str, telefone: str, canal: dict) -> tuple[dict, dict]:
@@ -361,7 +362,7 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
             if not atualizada:
                 return
             expira = datetime.fromisoformat(sessao["expira_em"])
-            estado = sessao["estado"] if expira > agora else {}
+            estado = sessao["estado"] if expira > agora or sessao["estado"].get("atendimento") else {}
         else:
             revisao, estado, expira = 1, {}, agora
             criada = tabela.upsert({"id": chave, "revisao": revisao, "estado": estado,
@@ -371,7 +372,13 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
             if not criada:
                 return
 
-        if canal["modo"] in ("laura58", "laura_multi"):
+        caixa = canal["modo"] in ("laura58", "laura_multi") and os.getenv("LACA_LAURA_CAIXA_ATIVA") == "1"
+        if caixa:
+            from laura_atendimento import tratar_conversa
+
+            novo = tratar_conversa(estado, remetente, telefone, evento, entrada, canal)
+            conteudo = None
+        elif canal["modo"] in ("laura58", "laura_multi"):
             novo, fala = conversar(estado, entrada, canal["ia"])
             conteudo = texto(fala) if fala else None
         elif estado.get("etapa") == "bloqueado":
@@ -395,9 +402,14 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
 def encaminhar_chatbot(db, tarefas, remetente: str, telefone: str, evento: str,
                        recebido_em: datetime, mensagem: str | None) -> bool:
     canal = configuracao(remetente, telefone)
-    if canal is None or not mensagem:
+    if canal is None:
         return False
-    entrada = mensagem.strip().casefold()
+    caixa = canal["modo"] in ("laura58", "laura_multi") and os.getenv("LACA_LAURA_CAIXA_ATIVA") == "1"
+    if not mensagem and not caixa:
+        return False
+    entrada = (mensagem or "").strip()
+    if not caixa:
+        entrada = entrada.casefold()
     dados_de_validacao = bool(re.fullmatch(r"[0-9./ -]{6,18}", entrada)
                               and len(re.sub(r"\D", "", entrada)) in (6, 11, 14))
     if recebido_em <= agora_utc() - timedelta(minutes=10):

@@ -38,6 +38,7 @@ export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABL
     fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY),
   },
   auth: {
+    flowType: "pkce",
     storage: localStorage,
     persistSession: true,
     autoRefreshToken: true,

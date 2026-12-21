@@ -1,3 +1,4 @@
+import { apiFetch } from "@/acesso";
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -82,7 +83,7 @@ export default function Enterprises() {
   const loadEnterprises = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`${API_URL}/enterprises`);
+      const response = await apiFetch(`${API_URL}/enterprises`);
       const data = await response.json();
       
       if (data.success) {
@@ -99,7 +100,7 @@ export default function Enterprises() {
 
   const loadSyncLogs = async () => {
     try {
-      const response = await fetch(`${API_URL}/enterprises/logs?limit=5`);
+      const response = await apiFetch(`${API_URL}/enterprises/logs?limit=5`);
       const data = await response.json();
       
       if (data.success) {
@@ -116,7 +117,7 @@ export default function Enterprises() {
       setError(null);
       setSuccess(null);
       
-      const response = await fetch(`${API_URL}/enterprises/sync`, {
+      const response = await apiFetch(`${API_URL}/enterprises/sync`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
@@ -140,7 +141,7 @@ export default function Enterprises() {
 
   const toggleEnterpriseStatus = async (enterpriseId: number, currentStatus: boolean) => {
     try {
-      const response = await fetch(`${API_URL}/enterprises/status`, {
+      const response = await apiFetch(`${API_URL}/enterprises/status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -184,10 +185,10 @@ export default function Enterprises() {
   const bulkActivate = async () => {
     try {
       for (const enterpriseId of selectedEnterprises) {
-        await fetch(`${API_URL}/enterprises/status`, {
+        await apiFetch(`${API_URL}/enterprises/status`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enterprise_id, ativo: true })
+          body: JSON.stringify({ enterprise_id: enterpriseId, ativo: true })
         });
       }
       setSelectedEnterprises(new Set());
@@ -202,10 +203,10 @@ export default function Enterprises() {
   const bulkDeactivate = async () => {
     try {
       for (const enterpriseId of selectedEnterprises) {
-        await fetch(`${API_URL}/enterprises/status`, {
+        await apiFetch(`${API_URL}/enterprises/status`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enterprise_id, ativo: false })
+          body: JSON.stringify({ enterprise_id: enterpriseId, ativo: false })
         });
       }
       setSelectedEnterprises(new Set());
@@ -220,7 +221,7 @@ export default function Enterprises() {
   const loadWhatsappConfigs = async () => {
     try {
       setLoadingConfigs(true);
-      const response = await fetch(`${API_URL}/whatsapp-configs`);
+      const response = await apiFetch(`${API_URL}/whatsapp-configs`);
       const data = await response.json();
       
       if (data.success) {
@@ -247,7 +248,7 @@ export default function Enterprises() {
       setSavingWhatsapp(true);
       setError(null);
       
-      const response = await fetch(`${API_URL}/enterprises/whatsapp-config`, {
+      const response = await apiFetch(`${API_URL}/enterprises/whatsapp-config`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

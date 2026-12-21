@@ -1,6 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { apiFetch } from "@/acesso";
+import { AtendimentoHoje, useIndicadores } from "@/Indicadores";
+import {usePerfil} from "@/acesso";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { CalendarDays, CircleAlert, MessageCircle, Paperclip, Send } from "lucide-react";
+import { RefreshCw, CalendarDays, CircleAlert, MessageCircle, Paperclip, Send } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -39,6 +42,8 @@ type Evento = {
   cliente: string;
   mensagem: string | null;
   tem_boleto: boolean;
+  criado_por?: string;
+  agendado?: boolean;
 } & ({ tipo: "envio"; status: keyof typeof statusEnvio } | { tipo: "resposta"; resposta: string | null });
 
 type Painel = {
@@ -113,6 +118,8 @@ function LinhaAtividade({ evento, hoje }: { evento: Evento; hoje: string }) {
               </div>
             )}
             <div>
+              <dt className="mb-1 font-semibold">{evento.agendado?"Agendado por":"Envio confirmado por"}</dt>
+              <dd className="mb-4 break-all">{evento.criado_por || "Sem registro"}</dd>
               <dt className="mb-1 font-semibold">Mensagem de cobrança</dt>
               <dd className="whitespace-pre-wrap break-words">{evento.mensagem || "Texto da mensagem indisponível"}</dd>
             </div>
@@ -130,7 +137,10 @@ function LinhaAtividade({ evento, hoje }: { evento: Evento; hoje: string }) {
 }
 
 const Dashboard = () => {
-  const [chave, setChave] = useState("");
+  const {email,pode}=usePerfil();
+  const {refetch}=useIndicadores();
+  const nome=email.split(/[.@_-]/)[0] || "equipe";
+  useEffect(()=>{void consultar("atividade")},[]);
   const [painel, setPainel] = useState<Painel | null>(null);
   const [resumo, setResumo] = useState<Resumo | null>(null);
   const [carregando, setCarregando] = useState(false);
@@ -139,7 +149,7 @@ const Dashboard = () => {
   const [pagina, setPagina] = useState(1);
 
   async function consultar(tipo: "atividade" | "periodo", inicio = "", fim = "") {
-    if (carregando || !chave.trim()) return;
+    if (carregando) return;
     if (inicio && fim && inicio > fim) {
       setErro("A data inicial deve ser anterior ou igual à final.");
       return;
@@ -151,15 +161,15 @@ const Dashboard = () => {
       if (inicio) parametros.set("inicio", inicio);
       if (fim) parametros.set("fim", fim);
       const rota = tipo === "atividade" ? "dashboard/atividade" : `dashboard?${parametros}`;
-      const resposta = await fetch(`${API_URL}/zenvia/cobranca-manual/${rota}`, {
-        headers: { "X-Zenvia-Preview-Key": chave.trim() },
+      const resposta = await apiFetch(`${API_URL}/zenvia/cobranca-manual/${rota}`, {
+
         cache: "no-store",
       });
       if (resposta.status === 401) {
         setPainel(null);
         setResumo(null);
-        setChave("");
-        setErro("Chave de acesso inválida.");
+
+        setErro("Sessão expirada. Entre novamente.");
         return;
       }
       if (!resposta.ok) throw new Error();
@@ -186,8 +196,9 @@ const Dashboard = () => {
 
   const indicadores = [
     { titulo: "Envios de hoje", qtd: painel?.tentativas, detalhe: painel && `${numero.format(painel.aceitas)} aceitos pela Zenvia`, Icone: Send, cor: destaqueLaranja },
-    { titulo: "Próximos agendamentos", qtd: painel?.agendamentos, detalhe: painel && "Lotes aguardando envio", Icone: CalendarDays, cor: destaqueAzul },
+    { titulo: "Agendamentos", qtd: painel?.agendamentos, detalhe: painel && "Lotes aguardando envio", Icone: CalendarDays, cor: destaqueAzul },
     { titulo: "Respostas recebidas", qtd: painel?.respostas, detalhe: painel && "Hoje, no horário de Brasília", Icone: MessageCircle, cor: destaqueVerde },
+    { titulo: "Taxa de aceitação", qtd: painel?.tentativas ? Math.round(100*painel.aceitas/painel.tentativas) : undefined, detalhe: "Envios aceitos pela Zenvia", Icone: Send, cor: destaqueAzul },
   ];
   const eventos = (painel?.atividade ?? [])
     .filter(item => filtro === "tudo" || filtro === item.tipo)
@@ -199,47 +210,31 @@ const Dashboard = () => {
   return (
     <section className="mx-auto max-w-[1450px] space-y-5 px-4 py-6 md:px-8 lg:px-10" aria-busy={carregando}>
       <header className="space-y-5">
-        <div className="flex justify-end border-b pb-3 text-sm text-muted-foreground">
+        <div className="flex items-center justify-between border-b pb-3 text-sm text-muted-foreground">
           <time className="flex items-center gap-2" dateTime={painel?.hoje}>
             <CalendarDays className="size-4" aria-hidden="true" />
             {diaLongo.format(painel ? new Date(`${painel.hoje}T12:00:00-03:00`) : new Date())}
           </time>
+          <Button size="sm" variant="ghost" disabled={carregando} onClick={()=>{void consultar("atividade"); void refetch()}}>
+            <RefreshCw className="mr-2 size-4"/>{carregando?"Consultando…":"Atualizar"}
+          </Button>
         </div>
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight lg:text-4xl">Dashboard de cobranças</h1>
+            <h1 className="text-3xl font-bold tracking-tight lg:text-4xl">Olá, {nome[0]?.toUpperCase()+nome.slice(1)}!</h1>
             <p className="mt-1 text-muted-foreground">Acompanhe envios, agendamentos e respostas pelo WhatsApp.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button asChild variant="outline"><Link to="/inadimplencia">Ver inadimplência</Link></Button>
-            <Button asChild><Link to="/cobranca-config"><Send className="mr-2 size-4" aria-hidden="true" />Nova cobrança</Link></Button>
+            {pode("atendimento") && <Button asChild variant="outline"><Link to="/atendimento"><MessageCircle className="mr-2 size-4"/>Atendimentos</Link></Button>}
+            {pode("envios") && <><Button asChild variant="outline"><Link to="/inadimplencia">Inadimplência</Link></Button>
+            <Button asChild><Link to="/cobranca-config"><Send className="mr-2 size-4" aria-hidden="true" />Lembretes</Link></Button></>}
           </div>
         </div>
       </header>
 
-      <Card>
-        <CardContent className="px-4 py-3 sm:px-5">
-          <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
-            event.preventDefault();
-            void consultar("atividade");
-          }}>
-            {!painel && (
-              <div className="w-full max-w-xs space-y-1">
-                <Label htmlFor="dash-chave">Chave de acesso da cobrança</Label>
-                <Input id="dash-chave" type="password" autoComplete="current-password"
-                  value={chave} onChange={(event) => setChave(event.target.value)}
-                  disabled={carregando} required />
-              </div>
-            )}
-            <Button type="submit" variant={painel ? "outline" : "default"} disabled={carregando || !chave.trim()}>
-              {carregando ? "Consultando…" : painel ? "Atualizar Dashboard" : "Consultar Dashboard"}
-            </Button>
-          </form>
-          {erro && <p className="mt-2 text-sm text-destructive" role="alert">{erro}</p>}
-        </CardContent>
-      </Card>
+      {erro && <p className="text-sm text-destructive" role="alert">{erro}</p>}
 
-      <div className="grid gap-3 lg:grid-cols-3" aria-label="Indicadores de cobrança">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Indicadores de cobrança">
         {indicadores.map(({ titulo, qtd, detalhe, Icone, cor }) => (
           <Card key={titulo} className="rounded-xl">
             <CardHeader className="flex flex-row items-center gap-2.5 space-y-0 px-4 pb-2 pt-4 sm:px-5">
@@ -250,13 +245,15 @@ const Dashboard = () => {
             </CardHeader>
             <CardContent className="px-4 pb-4 sm:px-5">
               <p className="text-3xl font-bold tracking-tight tabular-nums">
-                {qtd === undefined ? <span aria-label="Aguardando consulta">—</span> : numero.format(qtd)}
+                {qtd === undefined ? <span aria-label="Aguardando consulta">—</span> : numero.format(qtd)+(titulo==="Taxa de aceitação"?"%":"")}
               </p>
               {detalhe && <p className="mt-1 text-sm text-muted-foreground">{detalhe}</p>}
             </CardContent>
           </Card>
         ))}
       </div>
+
+      <AtendimentoHoje />
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card className="rounded-xl">
@@ -283,7 +280,7 @@ const Dashboard = () => {
             </p>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 sm:px-5">
-            <Link to="/history" className="text-sm font-semibold text-accent-foreground hover:underline dark:text-secondary">Abrir histórico completo</Link>
+            {pode("historico") && <Link to="/history" className="text-sm font-semibold text-accent-foreground hover:underline dark:text-secondary">Abrir histórico completo</Link>}
             {totalPaginas > 1 && (
               <nav aria-label="Páginas da atividade recente" className="flex items-center gap-2">
                 <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs"

@@ -40,7 +40,14 @@ logging.warning("🔄 MAIN.PY CARREGADO - VERSÃO COM LOGS WARNING NO TESTAR-COB
 from zenvia_piloto import router as zenvia_piloto_router
 from zenvia_envios import router as zenvia_envios_router
 
-app = FastAPI()
+from fastapi import Depends
+from acessos import proteger, router as equipe_router
+from zenvia_piloto import autorizar_previa
+
+app = FastAPI(dependencies=[Depends(proteger)])
+app.include_router(equipe_router)
+# A sessão validada substitui apenas a chave de leitura. A chave de envio é independente.
+app.dependency_overrides[autorizar_previa] = proteger
 app.include_router(zenvia_piloto_router)
 app.include_router(zenvia_envios_router)
 

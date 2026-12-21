@@ -1,10 +1,14 @@
+import Entrada from "./Entrada";
+import Equipe from "./pages/Equipe";
+import CaixaLaura from "./pages/CaixaLaura";
 import { useLaura } from "./useLaura";
 import { lazy, Suspense } from "react";
 const Laura = lazy(() => import("./pages/Laura"));
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { queryClient } from "./acesso";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter, Navigate, Routes, Route } from "react-router-dom";
 import Settings from "./pages/Settings";
 import CobrancaConfig from "./pages/CobrancaConfig";
@@ -15,7 +19,7 @@ import WhatsAppConfigs from "./pages/WhatsAppConfigs";
 import NotFound from "./pages/NotFound";
 import DashboardLayout from "./layouts/DashboardLayout";
 
-const queryClient = new QueryClient();
+
 
 const App = () => {
   const exibirLaura = useLaura();
@@ -24,12 +28,15 @@ const App = () => {
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <HashRouter>
+      <Entrada><HashRouter>
         <Routes>
           <Route path="/" element={<DashboardLayout />}>
             <Route index element={<Dashboard />} />
             <Route path="history" element={<History />} />
-            <Route path="messages" element={<Navigate to="/inadimplencia" replace />} />
+            <Route path="usuarios" element={<Equipe />} />
+            <Route path="atendimento" element={<CaixaLaura key="humano" modo="humano" />} />
+            <Route path="chatbot" element={<CaixaLaura key="bot" modo="bot" />} />
+            <Route path="messages" element={<Navigate to="/cobranca-config" replace />} />
             <Route path="inadimplencia" element={<CobrancaConfig key="inadimplencia" inadimplencia />} />
             <Route path="cobranca-config" element={<CobrancaConfig key="cobranca" />} />
             <Route path="enterprises" element={<Enterprises />} />
@@ -40,7 +47,7 @@ const App = () => {
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
         </Routes>
-      </HashRouter>
+      </HashRouter></Entrada>
     </TooltipProvider>
   </QueryClientProvider>
 );

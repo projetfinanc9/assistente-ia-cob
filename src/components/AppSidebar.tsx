@@ -1,74 +1,48 @@
-import { useLaura } from "@/useLaura";
-import { Bot, Home, Settings, History, Bell, CircleAlert, Moon, Sun } from "lucide-react";
-import { useTheme } from "next-themes";
-import { NavLink } from "react-router-dom";
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from "@/components/ui/sidebar";
+import {useIndicadores} from "@/Indicadores";
+import {Bot,Home,Settings,History,Send,Moon,Sun,MessagesSquare,ChevronDown,Bell,ClockAlert,LogOut} from "lucide-react";
+import {useTheme} from "next-themes";
+import {Link,useLocation} from "react-router-dom";
+import {useState} from "react";
+import {Sidebar,SidebarContent,SidebarFooter,SidebarMenuButton,useSidebar} from "@/components/ui/sidebar";
+import {usePerfil,sair} from "@/acesso";
 
-const menuItems = [
-  { title: "Dashboard", url: "/", icon: Home },
-  { title: "Histórico", url: "/history", icon: History },
-  { title: "Inadimplência", url: "/inadimplencia", icon: CircleAlert },
-  { title: "Cobrança", url: "/cobranca-config", icon: Bell },
-  { title: "Laura · Simulador", url: "/laura", icon: Bot },
-  { title: "Configurações", url: "/settings", icon: Settings },
-];
-
-export function AppSidebar() {
-  const { theme, setTheme } = useTheme();
-  const exibirLaura = useLaura();
-  const temaEscuro = theme === "dark";
-
-  return (
-    <Sidebar collapsible="icon">
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {menuItems.filter(item => exibirLaura || item.url !== "/laura").map((item) => (
-                <SidebarMenuItem key={item.title}>
-                  <SidebarMenuButton asChild>
-                    <NavLink
-                      to={item.url}
-                      className={({ isActive }) =>
-                        isActive ? "bg-sidebar-accent" : ""
-                      }
-                    >
-                      <item.icon className="h-4 w-4" />
-                      <span>{item.title}</span>
-                    </NavLink>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
-      <SidebarFooter className="border-t border-sidebar-border">
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              type="button"
-              role="switch"
-              aria-label="Tema escuro"
-              aria-checked={temaEscuro}
-              tooltip={temaEscuro ? "Usar tema claro" : "Usar tema escuro"}
-              onClick={() => setTheme(temaEscuro ? "light" : "dark")}
-            >
-              {temaEscuro ? <Moon aria-hidden="true" /> : <Sun aria-hidden="true" />}
-              <span>{temaEscuro ? "Tema escuro" : "Tema claro"}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
-    </Sidebar>
-  );
+export function AppSidebar(){
+  const {pode}=usePerfil();
+  const {data,isError}=useIndicadores();
+  const {theme,setTheme}=useTheme();
+  const {pathname}=useLocation();
+  const {setOpenMobile,setOpen}=useSidebar();
+  const envio=["/cobranca-config","/inadimplencia"].includes(pathname);
+  const [aberto,abrir]=useState(envio);
+  function item(to:string,label:string,Icon:typeof Home,ativo=pathname===to){
+    return <SidebarMenuButton tooltip={label} asChild isActive={ativo} className="h-11 rounded-lg px-3 data-[active=true]:shadow-[inset_3px_0_0_#f97316]">
+      <Link to={to} onClick={()=>setOpenMobile(false)}><Icon/><span>{label}</span>
+        {to==="/atendimento" && data?.ativa && !isError && <b aria-label={data.pendentes+" aguardando atendimento"} aria-live="polite"
+          className="ml-auto rounded-full bg-orange-500 px-1.5 text-xs text-slate-950 group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:-right-1 group-data-[collapsible=icon]:top-0">{data.pendentes}</b>}
+      </Link>
+    </SidebarMenuButton>
+  }
+  return <Sidebar collapsible="icon">
+    <div className="flex h-16 items-center gap-2 border-b-[3px] border-orange-500 bg-slate-950 px-2 text-white">
+      <b className="grid size-8 shrink-0 place-items-center rounded-lg bg-orange-500 text-xl text-slate-950">L</b>
+      <span className="whitespace-nowrap text-sm tracking-widest group-data-[collapsible=icon]:hidden"><b>LACA</b> Financeiro</span>
+    </div>
+    <SidebarContent className="gap-1 p-2 pt-5">
+      {pode("inicio")&&item("/","Início",Home)}
+      {pode("envios")&&<>
+        <SidebarMenuButton className="h-11 px-3" tooltip="Envio de mensagens" aria-expanded={aberto} onClick={()=>{setOpen(true);abrir(!aberto)}}>
+          <Send/><span>Envio de mensagens</span><ChevronDown className={aberto?"ml-auto rotate-180":"ml-auto"}/>
+        </SidebarMenuButton>
+        {aberto&&<div className="ml-5 border-l pl-2 group-data-[collapsible=icon]:hidden">{item("/cobranca-config","Lembretes",Bell)}{item("/inadimplencia","Inadimplência",ClockAlert)}</div>}
+      </>}
+      {pode("atendimento")&&item("/atendimento","Atendimento comercial",MessagesSquare)}
+      {pode("chatbot")&&item("/chatbot","Chatbot",Bot)}
+      {pode("historico")&&item("/history","Histórico de envios",History)}
+    </SidebarContent>
+    <SidebarFooter className="border-t">
+      {pode("admin")&&item("/settings","Configurações",Settings,["/settings","/usuarios","/enterprises","/whatsapp-configs","/laura"].includes(pathname))}
+      <SidebarMenuButton tooltip="Alterar tema" onClick={()=>setTheme(theme==="dark"?"light":"dark")}>{theme==="dark"?<Sun/>:<Moon/>}<span>{theme==="dark"?"Tema claro":"Tema escuro"}</span></SidebarMenuButton>
+      <SidebarMenuButton tooltip="Sair" onClick={sair}><LogOut/><span>Sair</span></SidebarMenuButton>
+    </SidebarFooter>
+  </Sidebar>
 }

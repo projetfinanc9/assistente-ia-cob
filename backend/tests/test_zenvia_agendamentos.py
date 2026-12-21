@@ -35,7 +35,10 @@ class TestAgendamentos(unittest.TestCase):
              patch.object(envios, "instancia_sienge", return_value="teste"), \
              patch.object(envios, "verificar_chave_envio"), \
              patch.object(envios, "consultar_clientes_do_lote") as sienge:
-            self.assertEqual(envios.agendar(self.lote)["status"], "pendente")
+            request = MagicMock()
+            request.state.perfil = {"email":"operador@example.org"}
+            self.assertEqual(envios.agendar(self.lote, request=request)["status"], "pendente")
+            self.assertEqual(consulta.upsert.call_args.args[0]["criado_por"], "operador@example.org")
             self.assertEqual(envios.agendar(self.lote)["id"], str(self.lote.id))
             sienge.assert_not_called()
         consulta.upsert.assert_called_once()
