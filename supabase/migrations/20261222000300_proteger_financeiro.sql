@@ -1,0 +1,2 @@
+revoke all on table public.clientes_cache, public.configuracoes_cobranca, public.configuracoes_sienge, public.historico_cobrancas, public.lembretes_cobranca, public.logs_mensagens from anon, authenticated, public;
+grant select,insert,update,delete on table public.clientes_cache, public.configuracoes_cobranca, public.configuracoes_sienge, public.historico_cobrancas, public.lembretes_cobranca, public.logs_mensagens to service_role;

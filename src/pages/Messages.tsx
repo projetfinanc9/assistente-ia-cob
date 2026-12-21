@@ -1,3 +1,4 @@
+import {apiFinanceiro} from "@/ambiente";
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -8,7 +9,7 @@ import { Search, RefreshCw, MessageSquare, Send, Inbox, Check, CheckCheck } from
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const API_URL = apiFinanceiro;
 
 interface MessageLog {
   id: string;

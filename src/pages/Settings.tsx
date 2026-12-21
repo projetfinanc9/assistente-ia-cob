@@ -1,3 +1,4 @@
+import {apiFinanceiro} from "@/ambiente";
 import { apiFetch } from "@/acesso";
 import { mostrarLaura, useLaura } from "@/useLaura";
 import { useState, useEffect } from "react";
@@ -22,7 +23,7 @@ const Settings = () => {
   }, []);
 
   const loadConfig = async () => {
-    const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+    const API_URL = apiFinanceiro;
     try {
       const response = await apiFetch(`${API_URL}/config`);
       if (response.ok) {
@@ -41,7 +42,7 @@ const Settings = () => {
   const handleSave = async () => {
     setIsLoading(true);
     setSaveStatus("idle");
-    const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+    const API_URL = apiFinanceiro;
 
     try {
       const response = await apiFetch(`${API_URL}/config`, {
@@ -66,7 +67,7 @@ const Settings = () => {
 
   const handleTestConnection = async () => {
     setIsLoading(true);
-    const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+    const API_URL = apiFinanceiro;
     try {
       const response = await apiFetch(`${API_URL}/test-sienge`, {
         method: "POST",

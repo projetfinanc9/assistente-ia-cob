@@ -1,3 +1,5 @@
+import {apiFinanceiro} from "@/ambiente";
+import {apiFetch} from "@/acesso";
 import { useEffect, useState } from "react";
 
 export type Canal = { nome:string; remetente:string; empresa:string; empreendimento:string; centro:string; piloto:string; ativo:boolean };
@@ -29,8 +31,8 @@ export default function Canais({salvar}:{salvar:(c:Canal[])=>void}){
   const [aviso,msg]=useState("");
   useEffect(()=>{
     const url = import.meta.env.MODE==="laura" ? "/teste-local/canais" :
-      (import.meta.env.VITE_API_URL || "http://localhost:8000") + "/zenvia/cobranca-manual/empreendimentos";
-    fetch(url).then(r=>r.json()).then(registros=>{
+      (apiFinanceiro) + "/zenvia/cobranca-manual/empreendimentos";
+    (import.meta.env.MODE==="laura" ? fetch(url) : apiFetch(url)).then(r=>r.json()).then(registros=>{
       const base:Canal[]=registros.filter(r=>Number(r.empresa)!==58).slice(0,5).map(r=>({
         ...vazio, nome:r.nome, remetente:r.remetente || "", empresa:String(r.empresa||""),
         empreendimento:String(r.empreendimento||r.id), centro:String(r.centro||r.centro_custo)

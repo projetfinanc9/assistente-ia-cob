@@ -58,7 +58,7 @@ def areas(path, status):
 
 def proteger(request: Request):
     path = request.scope["route"].path
-    if path in PUBLICAS:
+    if path in PUBLICAS or hasattr(request.state, "perfil"):
         return
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token:

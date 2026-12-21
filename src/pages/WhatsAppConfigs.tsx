@@ -1,3 +1,4 @@
+import {apiFinanceiro} from "@/ambiente";
 import { apiFetch } from "@/acesso";
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -39,7 +40,7 @@ export default function WhatsAppConfigs() {
   const [whatsappToken, setWhatsappToken] = useState('');
   const [ativo, setAtivo] = useState(true);
 
-  const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const API_URL = apiFinanceiro;
 
   useEffect(() => {
     loadConfigs();

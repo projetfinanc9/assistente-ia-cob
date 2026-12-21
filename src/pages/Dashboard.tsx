@@ -1,3 +1,4 @@
+import {apiFinanceiro} from "@/ambiente";
 import { apiFetch } from "@/acesso";
 import { AtendimentoHoje, useIndicadores } from "@/Indicadores";
 import {usePerfil} from "@/acesso";
@@ -11,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const API_URL = apiFinanceiro;
 const FUSO = "America/Sao_Paulo";
 const EVENTOS_POR_PAGINA = 6;
 const numero = new Intl.NumberFormat("pt-BR");

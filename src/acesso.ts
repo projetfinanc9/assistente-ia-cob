@@ -1,3 +1,4 @@
+import {apiFinanceiro} from "@/ambiente";
 import {QueryClient} from "@tanstack/react-query";
 import {createContext,useContext} from "react";
 import {supabase} from "@/integrations/supabase/client";
@@ -14,7 +15,7 @@ export function usePerfil(){
   const perfil = useContext(Contexto)!;
   return {...perfil, pode:(area:Area)=>perfil.permissoes.includes("admin") || perfil.permissoes.includes(area)};
 }
-export const base = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/,"");
+export const base = (apiFinanceiro).replace(/\/$/,"");
 export async function apiFetch(url:string, options:RequestInit={}){
   if(new URL(url).origin !== new URL(base).origin) throw Error("Destino inválido");
   const {data:{session}} = await supabase.auth.getSession();

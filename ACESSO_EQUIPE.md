@@ -4,7 +4,7 @@ O painel e a API precisam ser publicados juntos. A nova API exige sessão do Sup
 
 ## Cadastro inicial
 
-1. Confirme que VITE_SUPABASE_URL e SUPABASE_URL correspondem ao mesmo projeto e que VITE_API_URL aponta para o Render de homologação. O navegador usa apenas VITE_SUPABASE_PUBLISHABLE_KEY. Mantenha SUPABASE_KEY e SUPABASE_SERVICE_ROLE_KEY no servidor.
+1. Confirme que VITE_SUPABASE_URL e SUPABASE_URL correspondem ao mesmo projeto e que VITE_API_URL aponta para o Render de homologação. No domínio oficial, src/ambiente.ts seleciona o projeto e a chave publicável de produção. Aplique também 20261222000300_proteger_financeiro.sql para restringir tabelas antigas ao backend. Mantenha SUPABASE_KEY e SUPABASE_SERVICE_ROLE_KEY no servidor.
 2. Aplique a migração 20261222000100_equipe_laura.sql após 20261201120000_laca_chatbot.sql. Ela cria as tabelas de equipe e arquivo, sem dar acesso direto ao navegador. Em seguida aplique 20261222000200_indicadores_e_autoria.sql antes de atualizar o Render. As permissões por área abrangem todos os empreendimentos. O responsável por um envio agendado é quem criou o agendamento. Registros antigos permanecem sem autoria. O som é opcional e precisa ser ativado na aba aberta. Os indicadores usam o fuso de Brasília e a espera vai da transferência até a primeira atribuição.
 3. No Supabase Auth, habilite e-mail, confira a entrega SMTP e permita o endereço exato do painel com a barra final nos redirecionamentos. Use o modelo padrão de link mágico. O funcionário abre o link no navegador onde iniciou o login. O formulário não cria usuários desconhecidos.
 4. Crie ou localize o administrador em Authentication → Users. Substitua o endereço no SQL abaixo pelo e-mail dele e confira se voltou exatamente uma linha.

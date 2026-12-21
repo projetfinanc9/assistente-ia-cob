@@ -1,3 +1,4 @@
+import {apiFinanceiro} from "@/ambiente";
 import { apiFetch, queryClient } from "@/acesso";
 import {Contexto} from "@/acesso";
 import { useContext, useState, useEffect } from "react";
@@ -6,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
-const endpoint = `${import.meta.env.VITE_API_URL || "http://localhost:8000"}/zenvia/cobranca-manual/laura/atendimentos`;
+const endpoint = `${apiFinanceiro}/zenvia/cobranca-manual/laura/atendimentos`;
 const estados = {
   aguardando: "Aguardando atendente",
   em_atendimento: "Em atendimento",

@@ -1,3 +1,4 @@
+import {apiFinanceiro} from "@/ambiente";
 import { apiFetch } from "@/acesso";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -16,7 +17,7 @@ import { useEffect, useState } from "react";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const API_URL = apiFinanceiro;
 
 interface EnvioZenvia {
   lote_id: string;

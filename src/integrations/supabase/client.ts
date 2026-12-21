@@ -2,8 +2,7 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+import {supabaseUrl as SUPABASE_URL, chavePublicavel as SUPABASE_PUBLISHABLE_KEY} from "@/ambiente";
 
 
 function isNewSupabaseApiKey(value: string): boolean {

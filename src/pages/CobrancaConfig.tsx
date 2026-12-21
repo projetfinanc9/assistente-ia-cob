@@ -1,3 +1,4 @@
+import {apiFinanceiro} from "@/ambiente";
 import { apiFetch } from "@/acesso";
 import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { ChevronDown, ClipboardList, Search } from "lucide-react";
@@ -44,7 +45,7 @@ const statusEnvio: Record<string, string> = {
   incerto: "Aguardando conferência", processando: "Registrado para conferência",
 };
 
-const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const apiUrl = apiFinanceiro;
 const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const formatarData = (data: string) => data.split("-").reverse().join("/");
 const normalizar = (texto: string) => texto.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{Diacritic}/gu, "");
