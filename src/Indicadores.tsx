@@ -74,7 +74,7 @@ export function SomChamados() {
   const texto = ativo ? "Som ligado" : falha ? "Som bloqueado" : "Ativar som";
   return <button type="button" aria-label={texto} aria-pressed={ativo} onClick={alternar}
     title="Som para novos chamados nesta aba" className="flex shrink-0 items-center gap-2 rounded-md border border-white/20 px-2 py-1.5 text-xs hover:bg-white/10">
-    {ativo ? <Volume2 className="size-4 text-orange-400"/> : <VolumeX className="size-4"/>}
+    {ativo ? <Volume2 className="size-4 text-chart-2"/> : <VolumeX className="size-4"/>}
     <span className="hidden md:inline">{texto}</span>
   </button>;
 }
@@ -94,7 +94,7 @@ export function AtendimentoHoje() {
       <p className="px-5 py-4 text-sm text-muted-foreground">{isError ? "Indicadores de atendimento indisponíveis." : data ? "Caixa da Laura desativada." : "Consultando atendimentos…"}</p> :
       <div className="grid divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0">
         {itens.map(({icone:Icone,nome,valor,detalhe})=><div key={nome} className="p-5">
-          <h2 className="flex items-center gap-2 text-sm font-semibold"><Icone className="size-4 text-orange-600"/>{nome}</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold"><Icone className="size-4 text-primary"/>{nome}</h2>
           <p className="my-1 text-2xl font-bold tabular-nums">{valor}</p>
           <small className="text-muted-foreground">{detalhe}</small>
         </div>)}

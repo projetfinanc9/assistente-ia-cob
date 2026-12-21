@@ -16,16 +16,16 @@ export function AppSidebar(){
   const envio=["/cobranca-config","/inadimplencia"].includes(pathname);
   const [aberto,abrir]=useState(envio);
   function item(to:string,label:string,Icon:typeof Home,ativo=pathname===to){
-    return <SidebarMenuButton tooltip={label} asChild isActive={ativo} className="h-11 rounded-lg px-3 data-[active=true]:shadow-[inset_3px_0_0_#f97316]">
+    return <SidebarMenuButton tooltip={label} asChild isActive={ativo} className="h-11 rounded-lg px-3 data-[active=true]:shadow-[inset_3px_0_0_var(--sidebar-primary)]">
       <Link to={to} onClick={()=>setOpenMobile(false)}><Icon/><span>{label}</span>
         {to==="/atendimento" && data?.ativa && !isError && <b aria-label={data.pendentes+" aguardando atendimento"} aria-live="polite"
-          className="ml-auto rounded-full bg-orange-500 px-1.5 text-xs text-slate-950 group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:-right-1 group-data-[collapsible=icon]:top-0">{data.pendentes}</b>}
+          className="ml-auto rounded-full bg-sidebar-primary px-1.5 text-xs text-sidebar-primary-foreground group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:-right-1 group-data-[collapsible=icon]:top-0">{data.pendentes}</b>}
       </Link>
     </SidebarMenuButton>
   }
   return <Sidebar collapsible="icon">
-    <div className="flex h-16 items-center gap-2 border-b-[3px] border-orange-500 bg-slate-950 px-2 text-white">
-      <b className="grid size-8 shrink-0 place-items-center rounded-lg bg-orange-500 text-xl text-slate-950">L</b>
+    <div className="flex h-16 items-center gap-2 border-b-[3px] border-primary bg-secondary dark:bg-card px-2 text-white">
+      <b className="grid size-8 shrink-0 place-items-center rounded-lg bg-sidebar-primary text-xl text-sidebar-primary-foreground">L</b>
       <span className="whitespace-nowrap text-sm tracking-widest group-data-[collapsible=icon]:hidden"><b>LACA</b> Financeiro</span>
     </div>
     <SidebarContent className="gap-1 p-2 pt-5">

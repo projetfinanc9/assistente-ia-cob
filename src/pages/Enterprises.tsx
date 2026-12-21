@@ -295,14 +295,14 @@ export default function Enterprises() {
     };
     
     const colors = {
-      'COST_ESTIMATING': 'bg-blue-100 text-blue-800',
+      'COST_ESTIMATING': 'bg-accent text-accent-foreground',
       'IN_PROGRESS': 'bg-green-100 text-green-800',
       'FINISHED_WITH_FINANCIAL_PENDENCIES': 'bg-yellow-100 text-yellow-800',
-      'FINISHED_WITHOUT_FINANCIAL_PENDENCIES': 'bg-gray-100 text-gray-800'
+      'FINISHED_WITHOUT_FINANCIAL_PENDENCIES': 'bg-muted text-foreground'
     };
     
     return (
-      <Badge className={colors[status as keyof typeof colors] || 'bg-gray-100'}>
+      <Badge className={colors[status as keyof typeof colors] || 'bg-muted'}>
         {labels[status as keyof typeof labels] || status}
       </Badge>
     );
@@ -320,11 +320,11 @@ export default function Enterprises() {
     const colors = {
       'ACTIVE': 'bg-green-100 text-green-800',
       'INACTIVE_WITH_PENDENCIES': 'bg-red-100 text-red-800',
-      'INACTIVE_WITHOUT_PENDENCIES': 'bg-gray-100 text-gray-800'
+      'INACTIVE_WITHOUT_PENDENCIES': 'bg-muted text-foreground'
     };
     
     return (
-      <Badge className={colors[status as keyof typeof colors] || 'bg-gray-100'}>
+      <Badge className={colors[status as keyof typeof colors] || 'bg-muted'}>
         {labels[status as keyof typeof labels] || status}
       </Badge>
     );
@@ -408,7 +408,7 @@ export default function Enterprises() {
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center gap-3">
-              <Building2 className="h-8 w-8 text-blue-600" />
+              <Building2 className="h-8 w-8 text-accent-foreground" />
               <div>
                 <div className="text-2xl font-bold">{totalCount}</div>
                 <div className="text-sm text-muted-foreground">Total</div>
@@ -500,11 +500,11 @@ export default function Enterprises() {
 
       {/* Ações em Massa */}
       {selectedEnterprises.size > 0 && (
-        <Card className="bg-blue-50 border-blue-200">
+        <Card className="bg-accent border-border">
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <CheckSquare className="h-5 w-5 text-blue-600" />
+                <CheckSquare className="h-5 w-5 text-accent-foreground" />
                 <span className="font-medium">{selectedEnterprises.size} empreendimentos selecionados</span>
               </div>
               <div className="flex gap-2">
@@ -532,7 +532,7 @@ export default function Enterprises() {
           <CardContent>
             <div className="space-y-3">
               {syncLogs.map((log) => (
-                <div key={log.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                <div key={log.id} className="flex items-center justify-between p-3 bg-muted rounded-lg">
                   <div className="flex items-center gap-4">
                     <div className="text-sm">
                       <div className="font-medium">
@@ -601,7 +601,7 @@ export default function Enterprises() {
                     <th className="p-3 text-left">
                       <button
                         onClick={toggleAllSelection}
-                        className="flex items-center gap-2 hover:text-blue-600"
+                        className="flex items-center gap-2 hover:text-accent-foreground"
                       >
                         {selectedAll ? (
                           <CheckSquare className="h-4 w-4" />
@@ -610,13 +610,13 @@ export default function Enterprises() {
                         )}
                       </button>
                     </th>
-                    <th className="p-3 text-left cursor-pointer hover:text-blue-600" onClick={() => handleSort('name')}>
+                    <th className="p-3 text-left cursor-pointer hover:text-accent-foreground" onClick={() => handleSort('name')}>
                       <div className="flex items-center gap-1">
                         Nome
                         {sortField === 'name' && (sortDirection === 'asc' ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />)}
                       </div>
                     </th>
-                    <th className="p-3 text-left cursor-pointer hover:text-blue-600" onClick={() => handleSort('id')}>
+                    <th className="p-3 text-left cursor-pointer hover:text-accent-foreground" onClick={() => handleSort('id')}>
                       <div className="flex items-center gap-1">
                         ID
                         {sortField === 'id' && (sortDirection === 'asc' ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />)}
@@ -625,7 +625,7 @@ export default function Enterprises() {
                     <th className="p-3 text-left">Tipo</th>
                     <th className="p-3 text-left">Status</th>
                     <th className="p-3 text-left">WhatsApp</th>
-                    <th className="p-3 text-left cursor-pointer hover:text-blue-600" onClick={() => handleSort('updated')}>
+                    <th className="p-3 text-left cursor-pointer hover:text-accent-foreground" onClick={() => handleSort('updated')}>
                       <div className="flex items-center gap-1">
                         Atualizado
                         {sortField === 'updated' && (sortDirection === 'asc' ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />)}
@@ -638,14 +638,14 @@ export default function Enterprises() {
                   {filteredEnterprises.map((enterprise) => (
                     <tr 
                       key={enterprise.id} 
-                      className={`border-b hover:bg-gray-50 transition-colors ${
+                      className={`border-b hover:bg-muted transition-colors ${
                         enterprise.ativo ? 'bg-green-50/50' : ''
                       }`}
                     >
                       <td className="p-3">
                         <button
                           onClick={() => toggleEnterpriseSelection(enterprise.enterprise_id)}
-                          className="hover:text-blue-600"
+                          className="hover:text-accent-foreground"
                         >
                           {selectedEnterprises.has(enterprise.enterprise_id) ? (
                             <CheckSquare className="h-4 w-4" />

@@ -19,14 +19,14 @@ const DashboardLayout = () => {
       <div className="min-h-screen flex w-full">
         <AppSidebar />
         <div className="min-w-0 flex-1 flex flex-col">
-          <header className="h-16 border-b-[3px] border-orange-500 flex gap-3 items-center px-4 bg-slate-950 text-white">
+          <header className="h-16 border-b-[3px] border-primary flex gap-3 items-center px-4 bg-secondary dark:bg-card text-white">
             <SidebarTrigger />
             <span className="hidden text-sm font-medium sm:block">Laca Engenharia</span>
             <div className="ml-auto">{pode("atendimento") && <SomChamados />}</div>
-            <span className="truncate text-sm text-slate-300">{email}</span>
-            <b className="grid size-8 shrink-0 place-items-center rounded-full bg-slate-700 text-sm">{email[0].toUpperCase()}</b>
+            <span className="truncate text-sm text-secondary-foreground">{email}</span>
+            <b className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-accent-foreground text-sm">{email[0].toUpperCase()}</b>
           </header>
-          <main className="flex-1 bg-muted/60">
+          <main className="flex-1 bg-background">
             <Outlet />
           </main>
         </div>

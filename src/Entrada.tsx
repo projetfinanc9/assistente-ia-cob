@@ -34,8 +34,8 @@ export default function Entrada({children}:{children:ReactNode}){
     return ()=>data.subscription.unsubscribe();
   },[]);
   if(perfil) return <Contexto.Provider value={perfil}>{children}</Contexto.Provider>;
-  return <main className="grid min-h-screen place-items-center bg-slate-950 p-5">
-    <form className="w-full max-w-md space-y-5 rounded-2xl border-t-4 border-orange-500 bg-card p-8 shadow-xl" onSubmit={async e=>{
+  return <main className="grid min-h-screen place-items-center bg-background p-5">
+    <form className="w-full max-w-md space-y-5 rounded-2xl border-t-4 border-primary bg-card p-8 shadow-xl" onSubmit={async e=>{
       e.preventDefault();
       const dados = new FormData(e.currentTarget);
       setBusy(true);
@@ -54,7 +54,7 @@ export default function Entrada({children}:{children:ReactNode}){
       }catch{setAviso("Não foi possível conectar. Tente novamente.")}
       finally{setBusy(false)}
     }}>
-      <div className="text-xs font-bold tracking-[.22em] text-orange-600">LACA / FINANCEIRO</div>
+      <div className="text-xs font-bold tracking-[.22em] text-primary">LACA / FINANCEIRO</div>
       <h1 className="text-3xl font-bold">{logado?"Acesso da equipe":"Entrar no painel"}</h1>
       {!logado && <><label className="block text-sm font-medium"><Mail className="mr-2 inline size-4"/>E-mail cadastrado
         <Input className="mt-2" type="email" autoComplete="username" placeholder="voce@empresa.com.br" required value={email} onChange={e=>setEmail(e.target.value)}/></label>

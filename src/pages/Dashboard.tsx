@@ -70,8 +70,8 @@ const indicadoresPeriodo = [
   ["avisos_aceitos", "Respostas automáticas aceitas"],
 ] as const;
 
-const destaqueLaranja = "bg-secondary/15 text-accent-foreground dark:text-secondary";
-const destaqueAzul = "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200";
+const destaqueLaranja = "bg-primary/10 text-primary";
+const destaqueAzul = "bg-accent text-accent-foreground";
 const destaqueVerde = "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200";
 
 function LinhaAtividade({ evento, hoje }: { evento: Evento; hoje: string }) {
@@ -281,7 +281,7 @@ const Dashboard = () => {
             </p>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 sm:px-5">
-            {pode("historico") && <Link to="/history" className="text-sm font-semibold text-accent-foreground hover:underline dark:text-secondary">Abrir histórico completo</Link>}
+            {pode("historico") && <Link to="/history" className="text-sm font-semibold text-accent-foreground hover:underline">Abrir histórico completo</Link>}
             {totalPaginas > 1 && (
               <nav aria-label="Páginas da atividade recente" className="flex items-center gap-2">
                 <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs"

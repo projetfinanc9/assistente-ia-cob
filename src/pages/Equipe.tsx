@@ -40,7 +40,7 @@ export default function Equipe(){
           setEmail(e.target.value);setMsg("");setItens(lista.find(p=>p.email===e.target.value.trim().toLowerCase())?.permissoes||[]);
         }}/>
         {(Object.keys(areas) as Area[]).map(a=><label key={a} className="flex items-center gap-3 text-sm">
-          <input type="checkbox" className="size-4 accent-orange-600" disabled={a!=="admin" && itens.includes("admin")} checked={itens.includes(a)||itens.includes("admin")} onChange={e=>setItens(e.target.checked?[...itens,a]:itens.filter(x=>x!==a))}/>{areas[a]}</label>)}
+          <input type="checkbox" className="size-4 accent-primary" disabled={a!=="admin" && itens.includes("admin")} checked={itens.includes(a)||itens.includes("admin")} onChange={e=>setItens(e.target.checked?[...itens,a]:itens.filter(x=>x!==a))}/>{areas[a]}</label>)}
         <Button disabled={busy || editar?.id===eu.id || (!editar && !itens.length)}>{editar?itens.length?"Salvar alterações":"Suspender acesso":"Criar usuário"}</Button>
         <p role="status" className="text-sm">{msg}</p>
       </form>

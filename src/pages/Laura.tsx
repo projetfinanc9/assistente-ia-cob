@@ -58,21 +58,21 @@ export default function Laura() {
         </select></label>
         <h2 className="font-semibold">Origem da mensagem</h2>
         {[true,false].map(v=><button key={String(v)} disabled={ocupado} aria-pressed={v===piloto} onClick={()=>reiniciar(v)}
-          className={'block w-full text-left px-4 py-3 border rounded-xl text-sm '+(v===piloto?'bg-teal-800 text-white':'')}>{v?'Número autorizado':'Outro número'}</button>)}
+          className={'block w-full text-left px-4 py-3 border rounded-xl text-sm '+(v===piloto?'bg-primary text-white':'')}>{v?'Número autorizado':'Outro número'}</button>)}
         <hr/><div className="flex gap-2 text-sm font-semibold"><ShieldCheck size={19}/> Ambiente isolado</div>
         <p className="text-sm leading-6 text-muted-foreground">Sem acesso ao WhatsApp, à OpenAI ou ao Sienge. Nenhuma mensagem sai desta tela.</p>
         <p className="text-xs">Não digite dados pessoais ou senhas.</p>
       </aside>
       <section className="overflow-hidden rounded-2xl border bg-card">
-        <div className="flex gap-3 items-center bg-teal-950 text-white p-4"><Bot/> Laura · {canal?.nome || "Empresa 58"}
+        <div className="flex gap-3 items-center bg-secondary text-white p-4"><Bot/> Laura · {canal?.nome || "Empresa 58"}
           <button className="ml-auto text-xs flex items-center gap-1" disabled={ocupado} onClick={()=>reiniciar(piloto)}><RotateCcw size={15}/>Reiniciar</button></div>
-        <div role="log" className="h-80 flex flex-col-reverse gap-3 overflow-auto bg-stone-100 p-4 text-sm text-slate-800">
-          {[...linhas].reverse().map((m,i)=><div key={linhas.length-i} className={'rounded-xl p-3 max-w-[88%] break-words whitespace-pre-wrap '+(m.tipo==="cliente"?"bg-emerald-100 self-end":m.tipo==="laura"?"bg-white self-start":"bg-amber-100 self-center")}>{m.texto}</div>)}
+        <div role="log" className="h-80 flex flex-col-reverse gap-3 overflow-auto bg-background p-4 text-sm text-foreground">
+          {[...linhas].reverse().map((m,i)=><div key={linhas.length-i} className={'rounded-xl p-3 max-w-[88%] break-words whitespace-pre-wrap '+(m.tipo==="cliente"?"bg-accent text-accent-foreground self-end":m.tipo==="laura"?"bg-card self-start":"bg-muted self-center")}>{m.texto}</div>)}
         </div>
         <div className="flex flex-wrap gap-2 p-4">{exemplos.map(t=><button className="text-xs rounded-full border px-3 py-2 hover:bg-muted" disabled={ocupado} key={t} onClick={()=>perguntar(t)}>{t}</button>)}</div>
         <form className="flex gap-2 p-4 pt-0" onSubmit={e=>{e.preventDefault();perguntar(texto)}}>
           <input maxLength={500} placeholder="Escreva como cliente…" aria-label="Mensagem fictícia" className="min-w-0 flex-1 rounded-lg border bg-background p-3 text-sm" value={texto} onChange={e=>escrever(e.target.value)}/>
-          <button disabled={ocupado} aria-label="Simular" className="bg-teal-800 text-white p-3 rounded-lg"><Send size={18}/></button>
+          <button disabled={ocupado} aria-label="Simular" className="bg-primary text-white p-3 rounded-lg"><Send size={18}/></button>
         </form>
       </section>
     </div>

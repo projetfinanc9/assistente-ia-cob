@@ -192,7 +192,7 @@ export default function WhatsAppConfigs() {
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center gap-3">
-              <Phone className="h-8 w-8 text-blue-600" />
+              <Phone className="h-8 w-8 text-accent-foreground" />
               <div>
                 <div className="text-2xl font-bold">{totalCount}</div>
                 <div className="text-sm text-muted-foreground">Total</div>
@@ -252,7 +252,7 @@ export default function WhatsAppConfigs() {
                 <div 
                   key={config.id} 
                   className={`flex items-center justify-between p-4 border rounded-lg ${
-                    config.ativo ? 'bg-green-50/50' : 'bg-gray-50/50'
+                    config.ativo ? 'bg-green-50/50' : 'bg-muted/50'
                   }`}
                 >
                   <div className="flex-1">

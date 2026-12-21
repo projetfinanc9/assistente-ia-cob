@@ -1,115 +1,86 @@
+@import "@fontsource-variable/outfit/index.css";
+@import "@fontsource-variable/merriweather/index.css";
+@import "@fontsource-variable/fira-code/index.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* Paleta blue-orange em HSL, com ajustes de contraste para os componentes. */
-
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 217.2414 32.5843% 17.4510%;
-
-    --card: 0 0% 100%;
-    --card-foreground: 217.2414 32.5843% 17.4510%;
-
-    --popover: 0 0% 100%;
-    --popover-foreground: 217.2414 32.5843% 17.4510%;
-
-    --primary: 222.2222 47.3684% 11.1765%;
-    --primary-foreground: 210.0000 40.0000% 98.0392%;
-
-    --secondary: 24.5815 94.9791% 53.1373%;
-    --secondary-foreground: 222.2222 47.3684% 11.1765%;
-
-    --muted: 210.0000 40.0000% 96.0784%;
-    --muted-foreground: 215.3846 16.3180% 46.8627%;
-
-    --accent: 33.3333 100% 96.4706%;
-    --accent-foreground: 24 88% 32%;
-
-    --success: 142 76% 36%;
-    --success-foreground: 0 0% 100%;
-
-    --destructive: 0 72% 45%;
-    --destructive-foreground: 210.0000 40.0000% 98.0392%;
-
-    --border: 214.2857 31.8182% 91.3725%;
-    --input: 214.2857 31.8182% 91.3725%;
-    --ring: 217.2414 32.5843% 17.4510%;
-
+    color-scheme: light;
+    --background: #e8ebed;
+    --foreground: #333333;
+    --card: #ffffff;
+    --card-foreground: var(--foreground);
+    --popover: var(--card);
+    --popover-foreground: var(--foreground);
+    --primary: #df6035;
+    --primary-foreground: #ffffff;
+    --secondary: #2f4b79;
+    --secondary-foreground: #ffffff;
+    --muted: #f9fafb;
+    --muted-foreground: #6b7280;
+    --accent: #d6e4f0;
+    --accent-foreground: #1e3a8a;
+    --success: #16a34a;
+    --success-foreground: #ffffff;
+    --destructive: #ef4444;
+    --destructive-foreground: #ffffff;
+    --border: #cccccc;
+    --input: #f4f5f7;
+    --ring: #e05d38;
+    --sidebar: #dddfe2;
+    --sidebar-foreground: var(--foreground);
+    --sidebar-primary: #e05d38;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: var(--accent);
+    --sidebar-accent-foreground: var(--accent-foreground);
+    --sidebar-border: #e5e7eb;
+    --sidebar-ring: var(--ring);
+    --chart-1: #7399bf;
+    --chart-2: #e16f41;
+    --chart-3: #d54450;
+    --chart-4: #e2b146;
+    --chart-5: #3c4c76;
+    --spacing: 0.25rem;
     --radius: 0.5rem;
-
-    --sidebar-background: 210.0000 40.0000% 98.0392%;
-    --sidebar-foreground: 217.2414 32.5843% 17.4510%;
-    --sidebar-primary: 217.2414 32.5843% 17.4510%;
-    --sidebar-primary-foreground: 210.0000 40.0000% 98.0392%;
-    --sidebar-accent: 33.3333 100% 96.4706%;
-    --sidebar-accent-foreground: 24 88% 32%;
-    --sidebar-border: 214.2857 31.8182% 91.3725%;
-    --sidebar-ring: 217.2414 32.5843% 17.4510%;
-
-    --chart-1: 217.2414 32.5843% 17.4510%;
-    --chart-2: 24.5815 94.9791% 53.1373%;
-    --chart-3: 215.2941 25.0000% 26.6667%;
-    --chart-4: 27.0157 95.9799% 60.9804%;
-    --chart-5: 215.2941 19.3182% 34.5098%;
+    --font-sans: "Outfit Variable", Outfit, sans-serif;
+    --font-serif: "Merriweather Variable", Merriweather, serif;
+    --font-mono: "Fira Code Variable", "Fira Code", monospace;
+    --letter-spacing: 0em;
+    --shadow-offset-x: 0px;
+    --shadow-offset-y: 1px;
+    --shadow-blur: 3px;
+    --shadow-spread: 0px;
+    --shadow-color: #1a1a1a;
+    --shadow-opacity: 0.1;
+    --shadow: var(--shadow-offset-x) var(--shadow-offset-y) var(--shadow-blur) var(--shadow-spread)
+      color-mix(in srgb, var(--shadow-color) calc(100% * var(--shadow-opacity)), transparent);
   }
 
   .dark {
-    --background: 222.2222 47.3684% 11.1765%;
-    --foreground: 210.0000 40.0000% 98.0392%;
-
-    --card: 217.2414 32.5843% 17.4510%;
-    --card-foreground: 210.0000 40.0000% 98.0392%;
-
-    --popover: 217.2414 32.5843% 17.4510%;
-    --popover-foreground: 210.0000 40.0000% 98.0392%;
-
-    --primary: 210.0000 40.0000% 98.0392%;
-    --primary-foreground: 222.2222 47.3684% 11.1765%;
-
-    --secondary: 24.5815 94.9791% 53.1373%;
-    --secondary-foreground: 222.2222 47.3684% 11.1765%;
-
-    --muted: 215.2941 25.0000% 26.6667%;
-    --muted-foreground: 215.0000 20.2247% 65.0980%;
-
-    --accent: 24.5815 94.9791% 53.1373%;
-    --accent-foreground: 222.2222 47.3684% 11.1765%;
-
-    --success: 142 76% 36%;
-    --success-foreground: 0 0% 100%;
-
-    --destructive: 0 84% 70%;
-    --destructive-foreground: 222.2222 47.3684% 11.1765%;
-
-    --border: 215.2941 25.0000% 26.6667%;
-    --input: 215.2941 25.0000% 26.6667%;
-    --ring: 24.5815 94.9791% 53.1373%;
-
-    --sidebar-background: 222.2222 47.3684% 11.1765%;
-    --sidebar-foreground: 210.0000 40.0000% 98.0392%;
-    --sidebar-primary: 24.5815 94.9791% 53.1373%;
-    --sidebar-primary-foreground: 222.2222 47.3684% 11.1765%;
-    --sidebar-accent: 215.2941 25.0000% 26.6667%;
-    --sidebar-accent-foreground: 24.5815 94.9791% 53.1373%;
-    --sidebar-border: 215.2941 25.0000% 26.6667%;
-    --sidebar-ring: 24.5815 94.9791% 53.1373%;
-
-    --chart-1: 24.5815 94.9791% 53.1373%;
-    --chart-2: 217.2414 32.5843% 17.4510%;
-    --chart-3: 27.0157 95.9799% 60.9804%;
-    --chart-4: 215.2941 25.0000% 26.6667%;
-    --chart-5: 215.2941 19.3182% 34.5098%;
-  }
-}
-
-@layer base {
-  * {
-    @apply border-border;
+    color-scheme: dark;
+    --background: #1a1a1a;
+    --foreground: #e5e5e5;
+    --card: #202020;
+    --secondary: #284167;
+    --secondary-foreground: #e5e5e5;
+    --muted: #2a2a2a;
+    --muted-foreground: #808080;
+    --accent: #2a3656;
+    --accent-foreground: #bfdbfe;
+    --border: #353535;
+    --input: #303030;
+    --sidebar: #1f1f1f;
+    --sidebar-border: #353535;
+    --chart-1: #85a6c7;
   }
 
+  * { @apply border-border; }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans;
+    letter-spacing: var(--letter-spacing);
   }
+  input, textarea, select { accent-color: var(--primary); }
 }

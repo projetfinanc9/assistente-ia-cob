@@ -58,7 +58,7 @@ export default function Canais({salvar}:{salvar:(c:Canal[])=>void}){
     <summary className="cursor-pointer font-semibold">Canais de atendimento · {lista.filter(x=>x.ativo).length} de 5 em simulação</summary>
     <p className="mt-2 text-sm text-muted-foreground">Sugestões do cadastro de cobrança ou do rascunho deste navegador. Confirme empresa, centro e número antes de simular. A empresa 58 fica separada.</p>
     <div className="my-4 grid grid-cols-2 gap-2 md:grid-cols-5">{lista.map((item,i)=>
-      <button key={i} aria-pressed={i===indice} onClick={()=>selecionar(i)} className={'rounded-xl border p-3 text-left text-sm '+(i===indice?'border-teal-600 ring-1 ring-teal-600':'')}>
+      <button key={i} aria-pressed={i===indice} onClick={()=>selecionar(i)} className={'rounded-xl border p-3 text-left text-sm '+(i===indice?'border-primary ring-1 ring-teal-600':'')}>
         <span className="block text-xs text-muted-foreground">Canal {i+1} · {item.ativo?"Simulação":"Desligado"}</span>
         <strong className="block">{item.nome||"Disponível"}</strong>
         <span className="text-xs">{item.remetente?"Final "+item.remetente.slice(-4):"Sem número"}</span>
@@ -67,7 +67,7 @@ export default function Canais({salvar}:{salvar:(c:Canal[])=>void}){
       <label key={k} className="text-sm">{campos[k]}<input value={c[k]} onChange={e=>editar({[k]:e.target.value})} maxLength={k==="nome"?70:13} placeholder={k==="empresa"?"A confirmar":"Não cadastrado"} className="mt-1 w-full rounded-lg border bg-background p-2"/></label>)}</div>
     <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
       <label><input type="checkbox" checked={c.ativo} onChange={e=>editar({ativo:e.target.checked})}/> Habilitar apenas no simulador</label>
-      <button onClick={gravar} className="rounded-lg bg-teal-800 px-4 py-2 text-white">Salvar rascunho local</button>
+      <button onClick={gravar} className="rounded-lg bg-primary px-4 py-2 text-white">Salvar rascunho local</button>
     </div></>}
     <button className="mt-3 text-xs underline" onClick={()=>{
       if(window.confirm("Apagar os rascunhos da Laura deste navegador e restaurar as sugestões?")){
