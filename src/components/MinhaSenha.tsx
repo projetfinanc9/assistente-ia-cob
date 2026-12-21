@@ -1,13 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { KeyRound } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { usePerfil } from "@/acesso";
-import { SidebarMenuButton } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-export function MinhaSenha() {
+export function MinhaSenha({ fechar }: { fechar: () => void }) {
   const { email } = usePerfil();
   const [ocupado, setOcupado] = useState(false);
   const [aviso, setAviso] = useState("");
@@ -41,10 +39,7 @@ export function MinhaSenha() {
     }
   }
 
-  return <Dialog onOpenChange={() => { setAviso(""); setSalvo(false); }}>
-    <DialogTrigger asChild>
-      <SidebarMenuButton tooltip="Minha senha"><KeyRound/><span>Minha senha</span></SidebarMenuButton>
-    </DialogTrigger>
+  return <Dialog open onOpenChange={open => { if (!open) fechar(); }}>
     <DialogContent>
       <DialogHeader>
         <DialogTitle>{salvo ? "Senha salva" : "Criar ou alterar senha"}</DialogTitle>

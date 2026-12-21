@@ -1,3 +1,4 @@
+import { MenuConta } from "@/components/MenuConta";
 import { SomChamados } from "@/Indicadores";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
@@ -5,7 +6,7 @@ import { usePerfil, type Area } from "@/acesso";
 import { Navigate, useLocation, Outlet } from "react-router-dom";
 
 const DashboardLayout = () => {
-  const { email, pode } = usePerfil();
+  const { pode } = usePerfil();
   const { pathname } = useLocation();
   const rotas: Record<string,Area> = {
     "/":"inicio", "/atendimento":"atendimento", "/chatbot":"chatbot", "/history":"historico",
@@ -23,8 +24,7 @@ const DashboardLayout = () => {
             <SidebarTrigger />
             <span className="hidden text-sm font-medium sm:block">Laca Engenharia</span>
             <div className="ml-auto">{pode("atendimento") && <SomChamados />}</div>
-            <span className="truncate text-sm text-secondary-foreground">{email}</span>
-            <b className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-accent-foreground text-sm">{email[0].toUpperCase()}</b>
+            <MenuConta />
           </header>
           <main className="flex-1 bg-background">
             <Outlet />
