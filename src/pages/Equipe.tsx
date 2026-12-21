@@ -31,7 +31,7 @@ export default function Equipe(){
         try{
           const r=await apiFetch(base+"/equipe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,permissoes:itens})});
           if(!r.ok){const erro=await r.json();setMsg(typeof erro.detail==="string"?erro.detail:"Revise o cadastro.");return}
-          setEmail("");setItens([]);setMsg("Acesso atualizado. O usuário pode solicitar o link na tela de entrada.");await listar();
+          setEmail("");setItens([]);setMsg("Acesso atualizado. O usuário pode solicitar um link em Primeiro acesso e criar sua senha no painel.");await listar();
         }catch{setMsg("Falha ao salvar o acesso.")}
         finally{setBusy(false)}
       }}>
