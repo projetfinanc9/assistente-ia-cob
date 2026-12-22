@@ -189,9 +189,12 @@ def resumo_dashboard(response: Response, inicio: date | None = None, fim: date |
             "lote_id", count="exact"
         ).eq("status", "aceito").eq("aviso_status", "aceito"),
     }
+    desde = inicio_historico()
     totais = {}
     try:
         for indicador, consulta in consultas.items():
+            if desde:
+                consulta = consulta.gte("criado_em", desde.isoformat())
             if inicio:
                 consulta = consulta.gte("dia", inicio.isoformat())
             if fim:
