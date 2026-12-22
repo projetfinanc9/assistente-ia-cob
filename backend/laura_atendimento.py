@@ -28,6 +28,127 @@ def registrar(atendimento, autor, mensagem, instante, status=None):
     return linha
 
 
+def _validar_canal(remetente, canal):
+    from zenvia_envios import empreendimentos_cobranca
+
+    if not any(item["id"] == canal["empreendimento"] and item["empresa"] == canal["empresa"]
+               and item["centro_custo"] == canal["centro"] and item["remetente"] == remetente
+               for item in empreendimentos_cobranca(Response())):
+        raise ValueError("Canal sem vínculo confirmado")
+
+
+def _segunda_via(estado, entrada, canal, atendimento, agora):
+    """Somente o piloto autorizado. Nenhum documento ou código passa pelo modelo."""
+    from zenvia_chatbot import (avancar, digest, enviar_codigo, listar_opcoes, obter_sienge,
+                                randbelow, telefone_cadastrado, texto, verificar_cadastro)
+    from zenvia_boleto_pdf import link_com_nome, origem_autorizada
+
+    telefone, remetente = atendimento["telefone"], atendimento["remetente"]
+    chave = digest("boleto-laura", remetente, telefone, canal["empresa"],
+                   canal["empreendimento"], canal["centro"])
+    fluxo = estado.get("segunda_via")
+    if not fluxo:
+        _validar_canal(remetente, canal)
+        return {"etapa": "documento", "acao": "1", "consultas": 1,
+                "limite": (agora + timedelta(minutes=15)).isoformat()}, texto(
+            "Para solicitar a segunda via, informe somente o CPF ou CNPJ do titular. "
+            "Vou conferir o WhatsApp e enviar um código ao e-mail cadastrado. "
+            "Se preferir, escreva ATENDENTE.")
+    if agora >= datetime.fromisoformat(fluxo["limite"]):
+        raise ValueError("Sessão expirada")
+    etapa = fluxo["etapa"]
+    if etapa == "documento":
+        documento = re.sub(r"[./ -]", "", entrada)
+        if not re.fullmatch(r"[0-9]{11}|[0-9]{14}", documento):
+            raise ValueError("Documento inválido")
+        cadastro = verificar_cadastro(documento, telefone)
+        if not cadastro:
+            raise ValueError("Cadastro não confirmado")
+        cliente, email = cadastro
+        codigo = f"{randbelow(1_000_000):06d}"
+        enviar_codigo(email, codigo)
+        return {**fluxo, "etapa": "codigo", "cliente": cliente, "erros": 0,
+                "contato": digest(chave, cliente, email, documento),
+                "codigo": digest(chave, codigo),
+                "expira_codigo": (agora + timedelta(minutes=10)).isoformat()}, texto(
+            "Enviamos um código ao e-mail cadastrado. Digite os seis números aqui. "
+            "O código vale por 10 minutos.")
+    if etapa == "codigo" and re.fullmatch(r"[0-9]{6}", entrada):
+        _validar_canal(remetente, canal)
+        novo, resposta = avancar(chave, fluxo, entrada, telefone, canal)
+        if novo.get("etapa") not in {"codigo", "escolha"}:
+            raise ValueError("Verificação ou consulta indisponível")
+        return novo, resposta
+    if etapa != "escolha" or not re.fullmatch(r"[1-9]|10", entrada):
+        raise ValueError("Opção inválida")
+    if int(entrada) > len(fluxo["opcoes"]):
+        raise ValueError("Parcela fora da lista")
+    selecionada = fluxo["opcoes"][int(entrada) - 1]
+    cliente = fluxo["cliente"]
+    _validar_canal(remetente, canal)
+    dados = obter_sienge(f"customers/{cliente}")
+    email = str(dados.get("email") or "").strip()
+    if not telefone_cadastrado(telefone, dados) or not any(
+        digest(chave, cliente, email, re.sub(r"\D", "", str(dados.get(campo) or ""))) == fluxo["contato"]
+        for campo in ("cpf", "cnpj")
+    ):
+        raise ValueError("Cadastro alterado")
+    if selecionada not in listar_opcoes(cliente, canal, "1"):
+        raise ValueError("Parcela alterada")
+    titulo, parcela = selecionada["titulo"], selecionada["parcela"]
+    resultado = obter_sienge("payment-slip-notification", {
+        "billReceivableId": titulo, "installmentId": parcela,
+    }).get("results")
+    if not isinstance(resultado, list) or len(resultado) != 1:
+        raise ValueError("PDF indisponível")
+    url = resultado[0].get("urlReport")
+    if not isinstance(url, str) or not origem_autorizada(url):
+        raise ValueError("Origem não autorizada")
+    link = link_com_nome(url, str(titulo), str(parcela))
+    if link == url:
+        raise ValueError("Link protegido indisponível")
+    return None, {"type": "file", "fileUrl": link, "fileMimeType": "application/pdf",
+                  "fileName": "segunda-via-boleto.pdf"}
+
+
+def _atender_boleto(estado, atendimento, canal, entrada, evento, agora, humano, assunto):
+    from zenvia_chatbot import configuracao, responder, texto
+    from httpx import HTTPError
+    from postgrest.exceptions import APIError
+    from smtplib import SMTPException
+
+    remetente, telefone = atendimento["remetente"], atendimento["telefone"]
+    novo = {"assunto": "boleto", "atendimento": atendimento}
+    atendimento.update(status="laura", motivo=None, responsavel=None)
+    try:
+        if humano or assunto in {"negociacao", "pagamento"} or configuracao(remetente, telefone) != canal:
+            raise ValueError("Requer atendimento")
+        if assunto == "pausa" or entrada.casefold() in {"cancelar", "sair"}:
+            fluxo, conteudo = None, texto("Solicitação cancelada. Nenhum boleto foi enviado.")
+        else:
+            fluxo, conteudo = _segunda_via(estado, entrada, canal, atendimento, agora)
+        if fluxo:
+            novo["segunda_via"] = fluxo
+        else:
+            atendimento["status"] = "resolvida"
+    except (ValueError, TypeError, AttributeError, KeyError, OSError, SMTPException, HTTPError,
+            APIError, HTTPException, requests.RequestException):
+        atendimento.update(status="aguardando", motivo="Segunda via requer conferência")
+        conteudo = texto("Vou encaminhar seu pedido de boleto ao Financeiro para continuar o atendimento.")
+    try:
+        aceita = configuracao(remetente, telefone) == canal and responder(remetente, telefone, evento, conteudo)
+    except requests.RequestException:
+        aceita = False
+    resumo = "📎 Segunda via de boleto" if conteudo["type"] == "file" else conteudo["text"]
+    registrar(atendimento, "Laura", resumo, agora, "aceita" if aceita else "sem confirmação")
+    if not aceita:
+        novo.pop("segunda_via", None)
+        atendimento.update(status="aguardando", motivo="Segunda via sem confirmação da Zenvia")
+    if atendimento["status"] == "aguardando":
+        atendimento.update(chamado_id=str(uuid4()), transferido_em=agora.isoformat())
+    return novo
+
+
 def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
     from zenvia_chatbot import agora_utc, configuracao, responder, texto
 
@@ -38,7 +159,8 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
         atendimento = {"status": "laura", "responsavel": None, "motivo": None, "mensagens": [],
                        "remetente": remetente, "telefone": telefone, "empresa": canal["empresa"]}
     atendimento["ultima_entrada"] = agora.isoformat()
-    privada = len(entrada) > 500 or re.search(r"@|sk-|(?:\d[ .()/-]*){6}|https?://", entrada, re.I)
+    piloto_pdf = canal.get("modo") == "laura_multi" and os.getenv("LACA_LAURA_SEGUNDA_VIA") == "1"
+    privada = bool(estado.get("segunda_via")) or (piloto_pdf and len(re.sub(r"\D", "", entrada)) >= 6) or len(entrada) > 500 or re.search(r"@|sk-|(?:\d[ .()/-]*){6}|https?://", entrada, re.I)
     registrar(atendimento, "Cliente", "[Dados omitidos no piloto]" if privada else
               entrada or "[Mensagem sem texto]", agora)
     if atendimento["status"] in HUMANOS:
@@ -50,10 +172,16 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
     assunto = classificar(entrada, anterior)
     normalizada = entrada.casefold()
     explicitamente_humano = bool(re.search(r"\b(atendente|humano|pessoa|falar com (?:o )?financeiro)\b", normalizada))
+    if piloto_pdf and (estado.get("segunda_via") or (
+        not privada and (assunto == "boleto" or re.search(r"\b2[ªaº°]?\s*via\b", normalizada))
+    )):
+        return _atender_boleto(estado, atendimento, canal, entrada, evento, agora, explicitamente_humano, assunto)
     motivos = {"boleto": "Solicitação de boleto", "negociacao": "Solicitação de negociação",
                "pagamento": "Conferência de pagamento"}
     atendimento.update(status="laura", responsavel=None, motivo=None)
-    if explicitamente_humano or assunto in motivos or not entrada or privada:
+    if piloto_pdf and not privada and re.fullmatch(r"(oi+|olá|ola|bom dia|boa (tarde|noite)|menu)[!.? ]*", normalizada):
+        fala = "Olá! Sou a Laura, assistente virtual da LACA. Para pedir uma segunda via, digite BOLETO. Para falar com a equipe, digite ATENDENTE."
+    elif piloto_pdf or explicitamente_humano or assunto in motivos or not entrada or privada:
         atendimento.update(status="aguardando", motivo=motivos.get(assunto, "Solicitação de atendimento humano"))
         fala = "Vou encaminhar sua conversa para a equipe do Financeiro continuar o atendimento."
     else:
