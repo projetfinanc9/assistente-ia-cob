@@ -1,3 +1,4 @@
+import { Paperclip, X } from "lucide-react";
 import {apiFinanceiro} from "@/ambiente";
 import { apiFetch, queryClient } from "@/acesso";
 import {Contexto} from "@/acesso";
@@ -18,6 +19,8 @@ const estados = {
 type Status = keyof typeof estados;
 type Conversa = {
   id: string;
+  chamado_id?: string;
+  revisao?: number;
   status: Status;
   empresa: number;
   telefone: string;
@@ -58,6 +61,15 @@ const exemplos: Conversa[] = [
   },
 ];
 
+function lerPdf(arquivo: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onerror = leitor.onabort = () => reject(new Error("Não foi possível ler o PDF."));
+    leitor.onload = () => resolve(String(leitor.result).split(",")[1]);
+    leitor.readAsDataURL(arquivo);
+  });
+}
+
 export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano"}) {
   const email=useContext(Contexto)?.email || "Equipe Financeira";
 
@@ -67,6 +79,7 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
   const [pagina, setPagina] = useState(1);
   const [temProxima, setTemProxima] = useState(false);
 
+  const [anexo, setAnexo] = useState<File | null>(null);
   const [mensagem, setMensagem] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const [consultado, setConsultado] = useState(false);
@@ -110,8 +123,25 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
     }
   }
 
-  async function agir(tipo: "atribuir" | "responder" | "encerrar", valor = "") {
+  function escolher(arquivo?: File) {
+    if (!arquivo) return;
+    setAnexo(null);
+    setErro("");
+    if (!/\.pdf$/i.test(arquivo.name) || !arquivo.size || arquivo.size > 5 * 1024 * 1024) {
+      setErro("Selecione um PDF de até 5 MB.");
+      return;
+    }
+    setAnexo(arquivo);
+  }
+
+  async function agir(tipo: "atribuir" | "responder" | "encerrar" | "anexo", valor = "") {
     if (!atual || ocupado) return;
+    if (tipo === "anexo") {
+      if (!anexo) return;
+      valor = anexo.name.slice(0,-4).replace(/[^a-zA-Z0-9À-ÿ ._()-]/g, "_").slice(0,116).trim() || "documento";
+      valor += ".pdf";
+      if (!previa && !window.confirm(`Enviar “${valor}” pelo WhatsApp para ${atual.telefone} (empresa ${atual.empresa})? Confira se o documento pertence a esse cliente.`)) return;
+    }
     if (previa) {
       const conversa: Conversa = { ...atual };
       if (tipo === "atribuir") {
@@ -121,10 +151,10 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
         conversa.status = "encerrada";
       } else {
         conversa.mensagens = [...conversa.mensagens, {
-          autor: conversa.responsavel || "Equipe Financeira", texto: valor.trim(),
+          autor: conversa.responsavel || "Equipe Financeira", texto: tipo === "anexo" ? "📎 " + valor : valor.trim(),
           data: new Date().toISOString(), status: "simulada",
         }];
-        setMensagem("");
+        if (tipo === "anexo") setAnexo(null); else setMensagem("");
       }
       setFicticias(itens => itens.map(item => item.id === conversa.id ? conversa : item));
       setAtual(conversa);
@@ -133,17 +163,24 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
     setOcupado(true);
     setErro("");
     try {
+      const dados = tipo === "anexo" && anexo
+        ? { tipo, valor, pdf: await lerPdf(anexo), chamado_id: atual.chamado_id, revisao: atual.revisao }
+        : { tipo, valor };
       const conversa: Conversa = await requisitar(`/${atual.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tipo, valor }),
+        body: JSON.stringify(dados),
       });
       setAtual(conversa);
+      if (tipo === "anexo") {
+        setAnexo(null);
+        if (conversa.mensagens[conversa.mensagens.length - 1]?.status !== "aceita") setErro("Envio sem confirmação da Zenvia. Confira o WhatsApp antes de repetir.");
+      }
       if(tipo!=="responder") void queryClient.invalidateQueries({queryKey:["indicadores-laura"]});
       if(tipo==="atribuir"){ await carregar("em_atendimento",1); return; }
       setConversas(itens => itens.flatMap(item => item.id !== conversa.id ? [item] :
         conversa.status === filtro ? [conversa] : []));
-      setMensagem("");
+      if (tipo !== "anexo") setMensagem("");
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível atualizar a conversa.");
     } finally {
@@ -151,7 +188,10 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
     }
   }
 
+  useEffect(() => { setAnexo(null); }, [atual?.id, atual?.chamado_id, atual?.status, previa]);
+
   function selecionar(conversa: Conversa) {
+    setErro("");
     setAtual(conversa);
 
     setMensagem("");
@@ -161,10 +201,10 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
     if(!previa) void carregar(filtro, pagina);
   },[previa]);
   useEffect(()=>{
-    if(previa || !consultado || ocupado || mensagem) return;
+    if(previa || !consultado || ocupado || mensagem || anexo) return;
     const timer=window.setInterval(()=>{if(!document.hidden) void carregar(filtro,pagina)},30000);
     return ()=>window.clearInterval(timer);
-  },[previa,consultado,ocupado,mensagem,filtro,pagina]);
+  },[previa,consultado,ocupado,mensagem,anexo,filtro,pagina]);
   const titulo=modo==="bot"?"Chatbot":"Atendimento comercial";
   return <section className={modo==="piloto"?"space-y-4":"mx-auto max-w-7xl space-y-5 p-5 md:p-9"} aria-busy={ocupado}>
     {modo!=="piloto" && <header className="flex flex-wrap items-center justify-between gap-4">
@@ -222,6 +262,24 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
         </ol>
         {humano && <>
           {!atual.responsavel && <Button disabled={ocupado} onClick={()=>agir("atribuir",email)}>Assumir atendimento</Button>}
+          {atual.status === "em_atendimento" && (previa || atual.responsavel === email) && (
+            <div className="space-y-2 rounded-lg border p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <input id="laura-pdf" type="file" hidden accept=".pdf,application/pdf" disabled={ocupado}
+                  onChange={e => { escolher(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} />
+                <Button type="button" variant="outline" disabled={ocupado}
+                  onClick={() => document.getElementById("laura-pdf")?.click()}>
+                  <Paperclip className="mr-2 h-4 w-4" />{anexo ? "Trocar PDF" : "Anexar PDF"}
+                </Button>
+                <span className="text-xs text-muted-foreground">Até 5 MB · envio separado do texto</span>
+              </div>
+              {anexo && <div className="flex flex-wrap items-center gap-2" role="status">
+                <span className="min-w-0 flex-1 break-all text-sm">{anexo.name} · {Math.ceil(anexo.size / 1024)} KB</span>
+                <Button type="button" variant="ghost" size="icon" aria-label="Remover PDF" disabled={ocupado} onClick={() => setAnexo(null)}><X className="h-4 w-4" /></Button>
+                <Button type="button" disabled={ocupado} onClick={() => agir("anexo")}>{previa ? "Simular envio de PDF" : "Enviar PDF"}</Button>
+              </div>}
+            </div>
+          )}
           <form onSubmit={e => { e.preventDefault(); void agir("responder", mensagem); }} className="space-y-2">
             <Label htmlFor="laura-resposta">Resposta pelo WhatsApp</Label>
             <Textarea id="laura-resposta" maxLength={1000} value={mensagem} disabled={ocupado || !atual.responsavel} onChange={e => setMensagem(e.target.value)} />
