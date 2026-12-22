@@ -2,6 +2,7 @@
 
 from base64 import b64decode
 from datetime import datetime, timedelta
+import logging
 import os
 import re
 from typing import Literal
@@ -107,6 +108,23 @@ def _segunda_via(estado, entrada, canal, atendimento, agora):
                   "fileName": "segunda-via-boleto.pdf"}
 
 
+def _motivo_boleto(erro):
+    # Nunca repassar mensagens externas, URLs, parâmetros ou dados do titular.
+    if isinstance(erro, ValueError):
+        detalhe = str(erro)
+        if detalhe in {
+            "Canal sem vínculo confirmado", "Sessão expirada", "Formato inválido",
+            "Cadastro não confirmado", "Sem boletos disponíveis", "Opção inválida",
+            "Parcela fora da lista", "Cadastro alterado", "Parcela alterada",
+            "PDF indisponível", "Origem não autorizada", "Link protegido indisponível",
+            "Resposta inesperada do Sienge.", "Requer atendimento",
+        } or re.fullmatch(r"Sienge HTTP [1-5][0-9]{2}", detalhe):
+            return detalhe
+    if isinstance(erro, requests.Timeout):
+        return "Tempo de consulta excedido"
+    return "Falha técnica na consulta"
+
+
 def _atender_boleto(estado, atendimento, canal, entrada, evento, agora, humano, assunto):
     from zenvia_chatbot import configuracao, responder, texto
     from httpx import HTTPError
@@ -128,8 +146,13 @@ def _atender_boleto(estado, atendimento, canal, entrada, evento, agora, humano, 
         else:
             atendimento["status"] = "resolvida"
     except (ValueError, TypeError, AttributeError, KeyError, OSError, SMTPException, HTTPError,
-            APIError, HTTPException, requests.RequestException):
-        atendimento.update(status="aguardando", motivo="Segunda via requer conferência")
+            APIError, HTTPException, requests.RequestException) as erro:
+        motivo = _motivo_boleto(erro)
+        etapa = (estado.get("segunda_via") or {}).get("etapa")
+        if etapa not in ("documento", "escolha", "codigo"):
+            etapa = "inicio"
+        logging.getLogger(__name__).warning("Segunda via | %s | %s", etapa, motivo)
+        atendimento.update(status="aguardando", motivo=f"Segunda via · {motivo}")
         conteudo = texto("Vou encaminhar seu pedido de boleto ao Financeiro para continuar o atendimento.")
     try:
         aceita = configuracao(remetente, telefone) == canal and responder(remetente, telefone, evento, conteudo)

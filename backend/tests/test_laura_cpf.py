@@ -74,3 +74,15 @@ class SegundaViaLaura(unittest.TestCase):
             self.assertEqual(estado["etapa"], "documento")
         with self.assertRaises(ValueError):
             self.chamar(estado, "123")
+
+    def test_motivo_interno_sem_dados_pessoais(self):
+        from laura_atendimento import _motivo_boleto
+        for motivo in ("Sienge HTTP 403", "Cadastro não confirmado", "Sem boletos disponíveis"):
+            self.assertEqual(_motivo_boleto(ValueError(motivo)), motivo)
+        self.assertEqual(_motivo_boleto(ValueError("Sienge HTTP 403 " + CPF)), "Falha técnica na consulta")
+
+    def test_extrato_vazio(self):
+        with patch.object(chatbot, "obter_sienge", return_value={"results": []}), \
+                self.assertLogs(chatbot.log, level="WARNING") as logs:
+            self.assertEqual(chatbot.listar_opcoes(42, self.canal, "1"), [])
+        self.assertIn("extrato vazio", logs.output[0])

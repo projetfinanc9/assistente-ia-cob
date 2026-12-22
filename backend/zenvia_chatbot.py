@@ -118,6 +118,11 @@ def obter_sienge(caminho: str, parametros: dict | None = None) -> dict:
     resposta = requests.get(f"{BASE_URL}/{caminho}", params=parametros, headers=json_headers,
                             timeout=10, allow_redirects=False)
     if resposta.status_code != 200:
+        recurso = caminho if caminho in ("customers", "customer-financial-statements",
+                                         "payment-slip-notification") else "outro"
+        if re.fullmatch(r"customers/[0-9]+", caminho):
+            recurso = "cadastro"
+        log.warning("Sienge | %s | HTTP %s", recurso, resposta.status_code)
         raise ValueError(f"Sienge HTTP {resposta.status_code}")
     dados = resposta.json()
     if not isinstance(dados, dict):
@@ -209,7 +214,9 @@ def escopo(cliente: int, canal: dict) -> dict:
 def listar_opcoes(cliente: int, canal: dict, acao: str) -> list[dict]:
     resposta = obter_sienge("customer-financial-statements", escopo(cliente, canal))
     opcoes = {}
+    etapa = 0
     for item in resposta.get("results") or []:
+        etapa = max(etapa, 1)
         titulos = item.get("billsReceivable")
         for titulo in titulos if isinstance(titulos, list) else [titulos]:
             if not isinstance(titulo, dict) or titulo.get("subJudice") is True:
@@ -221,10 +228,12 @@ def listar_opcoes(cliente: int, canal: dict, acao: str) -> list[dict]:
                 opcoes[identificador] = {"titulo": identificador, "rotulo": f"Título {identificador}"}
                 continue
             for parcela in titulo.get("installments") or []:
+                etapa = max(etapa, 2)
                 id_parcela = parcela.get("installmentId")
                 if type(id_parcela) is not int or id_parcela <= 0 or not saldo_aberto(parcela.get("currentBalance")):
                     continue
                 if parcela.get("generatedBillet") is not True:
+                    etapa = max(etapa, 3)
                     continue
                 try:
                     vencimento = date.fromisoformat(str(parcela.get("dueDate"))[:10]).strftime("%d/%m/%Y")
@@ -234,6 +243,10 @@ def listar_opcoes(cliente: int, canal: dict, acao: str) -> list[dict]:
                     "titulo": identificador, "parcela": id_parcela,
                     "rotulo": f"Título {identificador}, parcela {id_parcela} · {vencimento}",
                 }
+    if not opcoes and acao == "1":
+        motivos = ("extrato vazio", "sem parcelas elegíveis",
+                   "sem parcela identificada com saldo aberto", "sem boleto gerado confirmado")
+        log.warning("Sienge | segunda via | %s", motivos[etapa])
     return list(opcoes.values())[:10]
 
 
