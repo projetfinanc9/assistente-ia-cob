@@ -140,7 +140,7 @@ def telefone_cadastrado(telefone: str, cadastro: dict) -> bool:
     return False
 
 
-def verificar_cadastro(documento: str, telefone: str) -> tuple[int, str] | None:
+def confirmar_titular(documento: str, telefone: str) -> tuple[int, dict] | None:
     campo = "cpf" if len(documento) == 11 else "cnpj"
     resultados = obter_sienge("customers", {campo: documento, "limit": 2}).get("results")
     if not isinstance(resultados, list) or len(resultados) != 1:
@@ -151,9 +151,17 @@ def verificar_cadastro(documento: str, telefone: str) -> tuple[int, str] | None:
         return None
     cadastro = obter_sienge(f"customers/{cliente}")
     salvo = re.sub(r"\D", "", str(cadastro.get(campo) or ""))
-    email = str(cadastro.get("email") or "").strip()
     if salvo != documento or not telefone_cadastrado(telefone, cadastro):
         return None
+    return cliente, cadastro
+
+
+def verificar_cadastro(documento: str, telefone: str) -> tuple[int, str] | None:
+    titular = confirmar_titular(documento, telefone)
+    if not titular:
+        return None
+    cliente, cadastro = titular
+    email = str(cadastro.get("email") or "").strip()
     if not re.fullmatch(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+", email):
         return None
     return cliente, email

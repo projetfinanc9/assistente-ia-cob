@@ -39,8 +39,8 @@ def _validar_canal(remetente, canal):
 
 def _segunda_via(estado, entrada, canal, atendimento, agora):
     """Somente o piloto autorizado. Nenhum documento ou código passa pelo modelo."""
-    from zenvia_chatbot import (avancar, digest, enviar_codigo, listar_opcoes, obter_sienge,
-                                randbelow, telefone_cadastrado, texto, verificar_cadastro)
+    from zenvia_chatbot import (confirmar_titular, digest, listar_opcoes, obter_sienge,
+                                telefone_cadastrado, texto)
     from zenvia_boleto_pdf import link_com_nome, origem_autorizada
 
     telefone, remetente = atendimento["telefone"], atendimento["remetente"]
@@ -51,34 +51,32 @@ def _segunda_via(estado, entrada, canal, atendimento, agora):
         _validar_canal(remetente, canal)
         return {"etapa": "documento", "acao": "1", "consultas": 1,
                 "limite": (agora + timedelta(minutes=15)).isoformat()}, texto(
-            "Para solicitar a segunda via, informe somente o CPF ou CNPJ do titular. "
-            "Vou conferir o WhatsApp e enviar um código ao e-mail cadastrado. "
+            "Para pedir a segunda via, envie só o CPF do titular, com ou sem pontuação. "
+            "Vou conferir se este WhatsApp está no cadastro do titular. "
             "Se preferir, escreva ATENDENTE.")
     if agora >= datetime.fromisoformat(fluxo["limite"]):
         raise ValueError("Sessão expirada")
     etapa = fluxo["etapa"]
     if etapa == "documento":
-        documento = re.sub(r"[./ -]", "", entrada)
-        if not re.fullmatch(r"[0-9]{11}|[0-9]{14}", documento):
-            raise ValueError("Documento inválido")
-        cadastro = verificar_cadastro(documento, telefone)
-        if not cadastro:
-            raise ValueError("Cadastro não confirmado")
-        cliente, email = cadastro
-        codigo = f"{randbelow(1_000_000):06d}"
-        enviar_codigo(email, codigo)
-        return {**fluxo, "etapa": "codigo", "cliente": cliente, "erros": 0,
-                "contato": digest(chave, cliente, email, documento),
-                "codigo": digest(chave, codigo),
-                "expira_codigo": (agora + timedelta(minutes=10)).isoformat()}, texto(
-            "Enviamos um código ao e-mail cadastrado. Digite os seis números aqui. "
-            "O código vale por 10 minutos.")
-    if etapa == "codigo" and re.fullmatch(r"[0-9]{6}", entrada):
+        documento = re.sub(r"[. -]", "", entrada.strip())
+        if not re.fullmatch(r"[0-9]{11}", documento):
+            erros = fluxo.get("erros", 0) + 1
+            if erros >= 3:
+                raise ValueError("Formato inválido")
+            return {**fluxo, "erros": erros}, texto(
+                "Confira se o CPF tem 11 números e envie só o CPF, com ou sem pontuação.")
         _validar_canal(remetente, canal)
-        novo, resposta = avancar(chave, fluxo, entrada, telefone, canal)
-        if novo.get("etapa") not in {"codigo", "escolha"}:
-            raise ValueError("Verificação ou consulta indisponível")
-        return novo, resposta
+        titular = confirmar_titular(documento, telefone)
+        if not titular:
+            raise ValueError("Cadastro não confirmado")
+        cliente, _ = titular
+        opcoes = listar_opcoes(cliente, canal, "1")
+        if not opcoes:
+            raise ValueError("Sem boletos disponíveis")
+        itens = "\n".join(f"{i}. {item['rotulo']}" for i, item in enumerate(opcoes, 1))
+        return {**fluxo, "etapa": "escolha", "cliente": cliente, "opcoes": opcoes,
+                "contato": digest(chave, cliente, documento)}, texto(
+            "Qual boleto você quer receber? Responda com o número da lista.\n" + itens)
     if etapa != "escolha" or not re.fullmatch(r"[1-9]|10", entrada):
         raise ValueError("Opção inválida")
     if int(entrada) > len(fluxo["opcoes"]):
@@ -87,11 +85,9 @@ def _segunda_via(estado, entrada, canal, atendimento, agora):
     cliente = fluxo["cliente"]
     _validar_canal(remetente, canal)
     dados = obter_sienge(f"customers/{cliente}")
-    email = str(dados.get("email") or "").strip()
-    if not telefone_cadastrado(telefone, dados) or not any(
-        digest(chave, cliente, email, re.sub(r"\D", "", str(dados.get(campo) or ""))) == fluxo["contato"]
-        for campo in ("cpf", "cnpj")
-    ):
+    cpf = re.sub(r"\D", "", str(dados.get("cpf") or ""))
+    if (not telefone_cadastrado(telefone, dados) or len(cpf) != 11
+            or digest(chave, cliente, cpf) != fluxo["contato"]):
         raise ValueError("Cadastro alterado")
     if selecionada not in listar_opcoes(cliente, canal, "1"):
         raise ValueError("Parcela alterada")
