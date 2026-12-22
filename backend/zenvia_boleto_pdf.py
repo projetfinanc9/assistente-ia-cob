@@ -2,6 +2,11 @@
 
 from base64 import urlsafe_b64encode
 from hashlib import sha256
+from pathlib import Path
+from tempfile import gettempdir
+from threading import Timer
+from time import time
+from uuid import uuid4
 import os
 import re
 from urllib.parse import urlsplit
@@ -50,8 +55,70 @@ def link_com_nome(link: str, titulo: str, parcela: str) -> str:
     return f"{base}{ROTA}/{nome}?ticket={token}"
 
 
+# Arquivos avulsos da Central. O link não contém o nome do cliente.
+TTL_ANEXO = 600
+
+
+def _pasta():
+    pasta = Path(gettempdir()) / "laca-pdf-atendimento"
+    pasta.mkdir(mode=0o700, exist_ok=True)
+    return pasta
+
+
+def _cifra_anexo():
+    segredo = os.getenv("LACA_CHATBOT_SEGREDO", "")
+    if len(segredo) < 32:
+        raise HTTPException(503, "Anexos indisponíveis neste canal.")
+    return Fernet(urlsafe_b64encode(sha256(b"anexo-v1:" + segredo.encode()).digest()))
+
+
+def publicar_anexo(pdf: bytes):
+    base = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
+    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+", base):
+        raise HTTPException(503, "Endereço do serviço de anexos indisponível.")
+    cifra = _cifra_anexo()
+    codigo = uuid4().hex
+    ticket = cifra.encrypt(codigo.encode()).decode()
+    try:
+        pasta = _pasta()
+        # Remove sobras de processos interrompidos antes do temporizador.
+        for antigo in pasta.glob("*.bin"):
+            try:
+                if antigo.stat().st_mtime < time() - TTL_ANEXO:
+                    antigo.unlink(missing_ok=True)
+            except FileNotFoundError:
+                continue
+        arquivo = pasta / (codigo + ".bin")
+        with arquivo.open("xb") as saida:
+            saida.write(cifra.encrypt(pdf))
+        limpeza = Timer(TTL_ANEXO, arquivo.unlink, kwargs={"missing_ok": True})
+        limpeza.daemon = True
+        limpeza.start()
+    except OSError:
+        raise HTTPException(503, "Não foi possível preparar o PDF.") from None
+    return f"{base}{ROTA}/documento.pdf?ticket={ticket}"
+
+
+def _anexo(ticket: str):
+    try:
+        cifra = _cifra_anexo()
+        codigo = cifra.decrypt(ticket.encode(), ttl=TTL_ANEXO).decode()
+        if not re.fullmatch("[a-f0-9]{32}", codigo):
+            raise ValueError()
+        dados = cifra.decrypt((_pasta() / (codigo + ".bin")).read_bytes(), ttl=TTL_ANEXO)
+    except (InvalidToken, ValueError, OSError):
+        raise HTTPException(404, "Documento indisponível.") from None
+    return Response(dados, media_type="application/pdf", headers={
+        "Content-Disposition": 'attachment; filename="documento.pdf"',
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+    })
+
+
 @router.get("/pdf/{nome}", include_in_schema=False)
 def entregar_boleto(nome: str, ticket: str):
+    if nome == "documento.pdf" and len(ticket) <= 512:
+        return _anexo(ticket)
     cifra = criptografia()
     if not cifra or not NOME_BOLETO.fullmatch(nome) or len(ticket) > 8192:
         raise HTTPException(404, "Boleto indisponível.")
