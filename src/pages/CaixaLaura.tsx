@@ -26,6 +26,10 @@ type Conversa = {
   telefone: string;
   responsavel: string | null;
   motivo: string | null;
+  negociacao?: {
+    nome: string; empreendimento: string; consulta: string; parcelas: string[];
+    total: string; proposta?: string; data?: string; confirmada?: boolean;
+  };
   atualizado_em: string;
   mensagens: { autor: string; texto: string; data: string; status?: string }[];
 };
@@ -254,6 +258,32 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
           <p className="text-sm text-muted-foreground">{estados[atual.status]}{atual.responsavel && ` · ${atual.responsavel}`}</p>
           {atual.motivo && <p className="text-sm">{atual.motivo}</p>}
         </header>
+        {atual.negociacao && (
+          <section aria-label="Resumo da renegociação" className="space-y-3 rounded-lg border border-primary/30 bg-muted/50 p-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-semibold">Renegociação · {atual.negociacao.empreendimento}</h3>
+              {atual.chamado_id && <span className="text-xs">Protocolo #{atual.chamado_id.slice(0, 8).toUpperCase()}</span>}
+            </div>
+            <p className="break-words">{atual.negociacao.nome}</p>
+            <details>
+              <summary className="cursor-pointer">
+                <strong>{atual.negociacao.total}</strong> em atraso · {atual.negociacao.parcelas.length} parcela(s) em {atual.negociacao.consulta}
+              </summary>
+              <ul className="mt-2 max-h-40 overflow-auto tabular-nums">
+                {atual.negociacao.parcelas.map((linha, i) => <li key={i}>{linha}</li>)}
+              </ul>
+            </details>
+            <dl className="grid gap-3 lg:grid-cols-2">
+              <div className="min-w-0"><dt className="font-medium">Proposta do cliente</dt>
+                <dd className="whitespace-pre-wrap break-words">{atual.negociacao.proposta || "Não informada"}</dd></div>
+              <div className="min-w-0"><dt className="font-medium">Primeiro pagamento</dt>
+                <dd className="whitespace-pre-wrap break-words">{atual.negociacao.data || "A definir"}</dd></div>
+            </dl>
+            <p className="text-xs">{atual.negociacao.confirmada
+              ? "O cliente confirmou o envio para análise. A Laura não aprovou condições."
+              : "O cliente não confirmou a proposta. Confira a conversa antes de prosseguir."}</p>
+          </section>
+        )}
         <ol aria-label="Histórico da conversa" className="max-h-96 space-y-2 overflow-auto">
           {atual.mensagens.map((item, indice) => <li key={indice} className={item.autor==="Cliente"?"mr-auto max-w-[85%] rounded-xl bg-muted p-3":"ml-auto max-w-[85%] rounded-xl bg-accent p-3"}>
             <p className="text-xs text-muted-foreground">{item.autor} · {horario.format(new Date(item.data))}{item.status && ` · ${item.status}`}</p>

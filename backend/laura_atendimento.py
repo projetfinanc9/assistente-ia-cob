@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 import requests
 
 from laura_piloto import classificar, conversar
+import laura_negociacao
 from zenvia_piloto import autorizar_previa
 
 router = APIRouter(prefix="/laura/atendimentos", dependencies=[Depends(autorizar_previa)])
@@ -32,10 +33,11 @@ def registrar(atendimento, autor, mensagem, instante, status=None):
 def _validar_canal(remetente, canal):
     from zenvia_envios import empreendimentos_cobranca
 
-    if not any(item["id"] == canal["empreendimento"] and item["empresa"] == canal["empresa"]
-               and item["centro_custo"] == canal["centro"] and item["remetente"] == remetente
-               for item in empreendimentos_cobranca(Response())):
-        raise ValueError("Canal sem vínculo confirmado")
+    for item in empreendimentos_cobranca(Response()):
+        if (item["id"] == canal["empreendimento"] and item["empresa"] == canal["empresa"]
+                and item["centro_custo"] == canal["centro"] and item["remetente"] == remetente):
+            return item["nome"]
+    raise ValueError("Canal sem vínculo confirmado")
 
 
 def _segunda_via(estado, entrada, canal, atendimento, agora):
@@ -180,6 +182,9 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
     atendimento["ultima_entrada"] = agora.isoformat()
     piloto_pdf = canal.get("modo") == "laura_multi" and os.getenv("LACA_LAURA_SEGUNDA_VIA") == "1"
     privada = bool(estado.get("segunda_via")) or (piloto_pdf and len(re.sub(r"\D", "", entrada)) >= 6) or len(entrada) > 500 or re.search(r"@|sk-|(?:\d[ .()/-]*){6}|https?://", entrada, re.I)
+    fluxo = estado.get("negociacao")
+    if fluxo and fluxo["etapa"] == "cpf":
+        privada = True
     registrar(atendimento, "Cliente", "[Dados omitidos no piloto]" if privada else
               entrada or "[Mensagem sem texto]", agora)
     if atendimento["status"] in HUMANOS:
@@ -191,15 +196,29 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
     assunto = classificar(entrada, anterior)
     normalizada = entrada.casefold()
     explicitamente_humano = bool(re.search(r"\b(atendente|humano|pessoa|falar com (?:o )?financeiro)\b", normalizada))
-    if piloto_pdf and (estado.get("segunda_via") or (
+    negociar = piloto_pdf and (fluxo or (not estado.get("segunda_via") and laura_negociacao.intencao(entrada)))
+    if piloto_pdf and not negociar and (estado.get("segunda_via") or (
         not privada and (assunto == "boleto" or re.search(r"\b2[ªaº°]?\s*via\b", normalizada))
     )):
         return _atender_boleto(estado, atendimento, canal, entrada, evento, agora, explicitamente_humano, assunto)
     motivos = {"boleto": "Solicitação de boleto", "negociacao": "Solicitação de negociação",
                "pagamento": "Conferência de pagamento"}
     atendimento.update(status="laura", responsavel=None, motivo=None)
-    if piloto_pdf and not privada and re.fullmatch(r"(oi+|olá|ola|bom dia|boa (tarde|noite)|menu)[!.? ]*", normalizada):
-        fala = "Olá! Sou a Laura, assistente virtual da LACA. Para pedir uma segunda via, digite BOLETO. Para falar com a equipe, digite ATENDENTE."
+    andamento = None
+    if negociar:
+        from httpx import HTTPError
+        from postgrest.exceptions import APIError
+        try:
+            andamento, fala = laura_negociacao.avancar(
+                fluxo, entrada, canal, atendimento, agora, _validar_canal, explicitamente_humano, assunto)
+        except (HTTPError, APIError, HTTPException, requests.RequestException, ValueError,
+                TypeError, AttributeError, KeyError, ArithmeticError, OSError) as erro:
+            logging.getLogger(__name__).warning("Renegociação | %s", _motivo_boleto(erro))
+            atendimento.update(status="aguardando", motivo="Renegociação · Conferir consulta ao Sienge")
+            fala = "Não consegui concluir a consulta agora. Vou encaminhar seu pedido ao Financeiro."
+        assunto = "negociacao"
+    elif piloto_pdf and not privada and re.fullmatch(r"(oi+|olá|ola|bom dia|boa (tarde|noite)|menu)[!.? ]*", normalizada):
+        fala = "Olá! Sou a Laura, assistente virtual da LACA. Digite BOLETO para a segunda via, RENEGOCIAR para consultar atrasos ou ATENDENTE para falar com a equipe."
     elif piloto_pdf or explicitamente_humano or assunto in motivos or not entrada or privada:
         atendimento.update(status="aguardando", motivo=motivos.get(assunto, "Solicitação de atendimento humano"))
         fala = "Vou encaminhar sua conversa para a equipe do Financeiro continuar o atendimento."
@@ -225,7 +244,10 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
             atendimento["status"] = "resolvida"
     if atendimento["status"] == "aguardando":
         atendimento.update(chamado_id=str(uuid4()), transferido_em=agora.isoformat())
-    return {"assunto": assunto, "atendimento": atendimento}
+    resultado = {"assunto": assunto, "atendimento": atendimento}
+    if andamento and atendimento["status"] == "laura":
+        resultado["negociacao"] = andamento
+    return resultado
 
 
 def banco():
