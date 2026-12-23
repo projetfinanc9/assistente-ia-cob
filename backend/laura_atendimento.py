@@ -349,7 +349,12 @@ def agir(identificador: str, acao: Acao, response: Response, request: Request):
     if acao.tipo in {"responder", "anexo"}:
         if not conversa["responsavel"] or (acao.tipo == "responder" and not valor):
             raise HTTPException(422, "Atribua um responsável e escreva a resposta.")
-        canal = configuracao(conversa["remetente"], conversa["telefone"])
+        from controle_assistentes import NUMEROS, vinculo
+        if conversa["remetente"] in NUMEROS:
+            dados, _ = vinculo(conversa["remetente"])
+            canal = {**dados, "modo": "laura_multi"} if dados else None
+        else:
+            canal = configuracao(conversa["remetente"], conversa["telefone"])
         if not canal or canal["modo"] not in ("laura58", "laura_multi") or canal["empresa"] != conversa["empresa"]:
             raise HTTPException(409, "Este canal já não está autorizado no piloto.")
         if datetime.fromisoformat(conversa["ultima_entrada"]) <= agora - timedelta(hours=24):

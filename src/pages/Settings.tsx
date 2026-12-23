@@ -101,6 +101,7 @@ const Settings = () => {
       <div>
         <h1 className="text-3xl font-bold mb-4">Configurações</h1>
         <div className="mb-6 flex flex-wrap gap-2">
+          <Button asChild><a href="#/assistentes">Assistentes virtuais</a></Button>
           {exibirLaura && <Button variant="outline" asChild><a href="#/laura">Piloto da Laura</a></Button>}
           <Button asChild><a href="#/usuarios">Usuários e permissões</a></Button>
           <Button variant="outline" asChild><a href="#/enterprises">Empreendimentos</a></Button>

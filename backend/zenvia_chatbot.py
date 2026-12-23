@@ -36,6 +36,7 @@ from httpx import HTTPError
 from postgrest.exceptions import APIError
 import requests
 from laura_piloto import conversar
+from controle_assistentes import NUMEROS, autorizado, vinculo
 from laura_canais import canal_piloto, carregar_canais, personalizar
 
 from zenvia_piloto import MESSAGES_URL, saldo_aberto
@@ -58,6 +59,8 @@ DOCUMENTOS = {
 def configuracao(remetente: str, telefone: str) -> dict | None:
     if not os.getenv("ZENVIA_API_TOKEN") or len(os.getenv("LACA_CHATBOT_SEGREDO", "")) < 32:
         return None
+    if remetente in NUMEROS:
+        return autorizado(remetente, telefone)
     # O piloto tem sua própria lista explícita. Não habilitar outros modos para o telefone de teste.
     try:
         if os.getenv("LACA_LAURA_ATIVA") == "1" and os.getenv("LACA_LAURA_CANAIS"):
@@ -423,6 +426,11 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
 def encaminhar_chatbot(db, tarefas, remetente: str, telefone: str, evento: str,
                        recebido_em: datetime, mensagem: str | None) -> bool:
     canal = configuracao(remetente, telefone)
+    somente_humano = canal is None and remetente in NUMEROS
+    if somente_humano and os.getenv("LACA_LAURA_CAIXA_ATIVA") == "1":
+        dados, _ = vinculo(remetente)
+        if dados:
+            canal = {**dados, "modo": "laura_multi", "ia": False}
     if canal is None:
         return False
     caixa = canal["modo"] in ("laura58", "laura_multi") and os.getenv("LACA_LAURA_CAIXA_ATIVA") == "1"
@@ -443,5 +451,9 @@ def encaminhar_chatbot(db, tarefas, remetente: str, telefone: str, evento: str,
         chave = digest("laura_multi", remetente, telefone, canal["empresa"], canal["empreendimento"], canal["centro"])
     linhas = db.table(SESSOES).select("estado,revisao,expira_em,ocupado_ate").eq("id", chave).limit(1).execute().data
     sessao = linhas[0] if linhas else None
+    if somente_humano:
+        from laura_atendimento import HUMANOS
+        if not sessao or sessao["estado"].get("atendimento", {}).get("status") not in HUMANOS:
+            return False
     tarefas.add_task(tratar, db, chave, sessao, remetente, telefone, evento, entrada, canal)
     return True

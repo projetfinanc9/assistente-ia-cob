@@ -45,6 +45,8 @@ from acessos import proteger, router as equipe_router
 from zenvia_piloto import autorizar_previa
 
 app = FastAPI(dependencies=[Depends(proteger)])
+from controle_assistentes import router as assistentes_router
+app.include_router(assistentes_router)
 app.include_router(equipe_router)
 # A sessão validada substitui apenas a chave de leitura. A chave de envio é independente.
 app.dependency_overrides[autorizar_previa] = proteger

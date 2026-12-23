@@ -10,6 +10,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { queryClient } from "./acesso";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter, Navigate, Routes, Route } from "react-router-dom";
+import Assistentes from "./pages/Assistentes";
 import Settings from "./pages/Settings";
 import CobrancaConfig from "./pages/CobrancaConfig";
 import Dashboard from "./pages/Dashboard";
@@ -42,6 +43,7 @@ const App = () => {
             <Route path="enterprises" element={<Enterprises />} />
             <Route path="whatsapp-configs" element={<WhatsAppConfigs />} />
             <Route path="laura" element={exibirLaura ? <Suspense fallback={<p>Carregando…</p>}><Laura /></Suspense> : <Navigate to="/settings" replace />} />
+            <Route path="assistentes" element={<Assistentes />} />
             <Route path="settings" element={<Settings />} />
           </Route>
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}

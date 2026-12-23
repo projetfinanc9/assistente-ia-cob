@@ -13,7 +13,7 @@ PUBLICAS = {"/", BASE + "/webhook/respostas", BASE + "/agendamentos/processar",
             BASE + "/pdf/{nome}", "/privacy-policy"}
 
 
-def supa(path, method="GET", token=None, **kwargs):
+def supa(path, method="GET", token=None, append_only=False, **kwargs):
     key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
     url = os.getenv("SUPABASE_URL", "").rstrip("/")
     if not key or not url.startswith("https://"):
@@ -21,10 +21,14 @@ def supa(path, method="GET", token=None, **kwargs):
     try:
         r = requests.request(method, url + path, headers={
             "apikey": key, "Authorization": "Bearer " + (token or key),
-            "Prefer": "resolution=merge-duplicates,return=minimal",
+            "Prefer": "return=minimal" if append_only else "resolution=merge-duplicates,return=minimal",
         }, timeout=8, allow_redirects=False, **kwargs)
+        if append_only and r.status_code == 409:
+            raise HTTPException(409, "O painel mudou. Atualize antes de confirmar.")
         if token and r.status_code in (401, 403):
             raise HTTPException(401, "Sessão inválida.")
+        if path == "/rest/v1/laca_assistentes_log" and not 200 <= r.status_code < 300:
+            raise HTTPException(503, "Falha no histórico das assistentes. Atualize o painel.")
         if path == "/auth/v1/admin/users" and r.status_code in (422, 400):
             raise HTTPException(409, "Confira o e-mail. Se já existe no Auth, vincule o ID na tabela de equipe.")
         if not 200 <= r.status_code < 300:
