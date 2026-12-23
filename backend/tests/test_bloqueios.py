@@ -55,3 +55,22 @@ class Bloqueios(unittest.TestCase):
             self.assertFalse(liberado["ativo"])
             self.assertEqual(liberado["revisao"],2)
             self.assertTrue(banco.call_args.kwargs["append_only"])
+
+
+class ListaBloqueios(unittest.TestCase):
+    def test_ambas_as_listas_sem_expor_motivos(self):
+        from datetime import date
+        from fastapi import Response
+        import zenvia_piloto as z
+        clientes = [{"id": "398"}, {"id": "3980"}]
+        with patch.object(b, "ativos", return_value=[{"cliente":398,"motivo":"interno"}]), \
+             patch.object(z, "listar_clientes_cobranca", return_value=clientes), \
+             patch.object(z, "listar_clientes_inadimplencia", return_value=clientes):
+            for lista in (z.clientes_cobranca(Response(), 53, date.today(), date.today()),
+                          z.clientes_inadimplencia(Response(), 1, 86)):
+                self.assertEqual(lista, [{"id":"398","bloqueado":True},{"id":"3980","bloqueado":False}])
+
+    def test_falha_impede_selecao(self):
+        from zenvia_piloto import marcar_bloqueios
+        with patch.object(b,"ativos",side_effect=HTTPException(503)), self.assertRaises(HTTPException):
+            marcar_bloqueios([{"id":"398"}])

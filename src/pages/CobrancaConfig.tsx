@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type Parcela = { titulo: string; parcela: string; vencimento: string; saldo: string };
-type Cliente = { id: string; nome: string; saldo: string; parcelas: Parcela[]; versao: string };
+type Cliente = { bloqueado: boolean; id: string; nome: string; saldo: string; parcelas: Parcela[]; versao: string };
 type Modelo = { id: string; nome: string; boleto_dias?: number | null };
 type Empreendimento = { id: number; nome: string; empresa: number; centro_custo: number; remetente: string };
 type Opcoes = {
@@ -103,9 +103,11 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     return normalizar(cliente.nome).includes(termo) || cliente.id.includes(termo) ||
       cliente.parcelas.some(({ titulo }) => titulo.includes(termo));
   });
-  const selecao = (clientes ?? []).filter(({ id }) => selecionados.has(id));
+  const bloqueados = new Set((clientes ?? []).filter(c => c.bloqueado).map(c => c.id));
+  const elegiveis = visiveis.filter(c => !c.bloqueado);
+  const selecao = (clientes ?? []).filter(c => !c.bloqueado && selecionados.has(c.id));
   const totalSelecionado = selecao.reduce((total, cliente) => total + Number(cliente.saldo), 0);
-  const todosVisiveis = visiveis.length > 0 && visiveis.every(({ id }) => selecionados.has(id));
+  const todosVisiveis = elegiveis.length > 0 && elegiveis.every(({ id }) => selecionados.has(id));
   const boletosSelecionados = comBoleto ? selecao.flatMap(parcelasEscolhidasDoCliente) : [];
   const totalEnvios = comBoleto ? boletosSelecionados.length : selecao.length;
   const valorBoletos = boletosSelecionados.reduce((total, parcela) => total + Number(parcela.saldo), 0);
@@ -182,7 +184,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     setSelecionados((anteriores) => {
       const atualizados = new Set(anteriores);
       ids.forEach((id) => {
-        if (marcado) atualizados.add(id);
+        if (marcado && !bloqueados.has(id)) atualizados.add(id);
         else atualizados.delete(id);
       });
       return atualizados;
@@ -240,7 +242,12 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         setErro(typeof dados.detail === "string" ? dados.detail : "Confira os filtros da consulta.");
         return;
       }
-      setClientes(await resposta.json());
+      const lista: Cliente[] = await resposta.json();
+      if (!Array.isArray(lista) || lista.some(c => typeof c.bloqueado !== "boolean")) {
+        setErro("Não foi possível confirmar os bloqueios. Atualize a página e consulte novamente.");
+        return;
+      }
+      setClientes(lista);
       setParcelasEscolhidas({});
       setExpandidos(new Set());
       setConsulta(selecionada);
@@ -562,13 +569,13 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                 <Label htmlFor="buscar-cliente">Buscar por cliente, código ou título</Label>
                 <Input id="buscar-cliente" type="search" value={busca} onChange={(event) => setBusca(event.target.value)} />
               </div>
-              <Button variant="outline" disabled={!visiveis.length}
-                onClick={() => selecionar(visiveis.map(({ id }) => id), !todosVisiveis)}>
+              <Button variant="outline" disabled={!elegiveis.length}
+                onClick={() => selecionar(elegiveis.map(({ id }) => id), !todosVisiveis)}>
                 {todosVisiveis ? "Desmarcar resultados" : "Selecionar todos os resultados"}
               </Button>
             </div>
             <p className="text-sm text-muted-foreground" role="status">
-              {visiveis.length} de {clientes.length} clientes
+              {visiveis.length} de {clientes.length} clientes · Bloqueados na consulta: {bloqueados.size}
               {inadimplencia && ` · ${selecao.length} selecionados · ${moeda.format(totalSelecionado)}`}
             </p>
             {visiveis.length > 0 ? (
@@ -590,11 +597,13 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                       className={cn(!inadimplencia && "data-[state=selected]:bg-primary/10")}>
                       <TableCell>
                         <Checkbox aria-label={`Selecionar ${cliente.nome}, código ${cliente.id}`}
-                          checked={selecionados.has(cliente.id)}
+                          disabled={cliente.bloqueado}
+                          checked={!cliente.bloqueado && selecionados.has(cliente.id)}
                           onCheckedChange={(marcado) => selecionar([cliente.id], marcado === true)} />
                       </TableCell>
                       <TableCell className="font-medium">
                         {cliente.nome} <span className={cn("text-muted-foreground", !inadimplencia && "block text-xs")}>#{cliente.id}</span>
+                        {cliente.bloqueado && <span className="ml-2 inline-flex rounded-md bg-red-500/10 px-2 py-1 text-xs font-semibold text-red-800 dark:text-red-300">Cobrança bloqueada</span>}
                       </TableCell>
                       {inadimplencia && <TableCell>{[...new Set(cliente.parcelas.map(item => item.titulo))].join(", ")}</TableCell>}
                       <TableCell>
@@ -622,7 +631,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                                 <input type="checkbox" className="col-start-1 row-start-1 size-4 accent-primary"
                                   aria-label={`Selecionar boleto do título ${item.titulo}, parcela ${item.parcela}`}
                                   checked={selecionados.has(cliente.id) && estaMarcada(cliente, item)}
-                                  disabled={selecionados.has(cliente.id) && parcelasElegiveis(cliente).length === 1}
+                                  disabled={cliente.bloqueado || (selecionados.has(cliente.id) && parcelasElegiveis(cliente).length === 1)}
                                   onChange={event => {
                                     if (event.target.checked) selecionar([cliente.id], true);
                                     marcarParcela(cliente, item, event.target.checked);

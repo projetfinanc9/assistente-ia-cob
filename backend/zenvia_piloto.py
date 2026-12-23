@@ -78,6 +78,17 @@ def previa(response: Response, centro_custo: Annotated[int, Query(gt=0)], inicio
     }
 
 
+def marcar_bloqueios(clientes):
+    from bloqueios import ativos
+    if not clientes:
+        return []
+    try:
+        ids = {str(item["cliente"]) for item in ativos("cliente")}
+    except (HTTPException, KeyError, TypeError):
+        raise HTTPException(503, "Não foi possível conferir os bloqueios. Faça a consulta novamente.") from None
+    return [{**c, "bloqueado": str(c["id"]) in ids} for c in clientes]
+
+
 @router.get("/cobranca-manual/clientes", dependencies=[Depends(autorizar_previa)])
 def clientes_cobranca(
     response: Response,
@@ -87,7 +98,7 @@ def clientes_cobranca(
     apenas_vencidas: bool = False,
 ):
     response.headers["Cache-Control"] = "no-store"
-    return listar_clientes_cobranca(centro_custo, inicio, fim, apenas_vencidas)
+    return marcar_bloqueios(listar_clientes_cobranca(centro_custo, inicio, fim, apenas_vencidas))
 
 
 def listar_clientes_cobranca(centro_custo: int, inicio: date, fim: date, apenas_vencidas: bool) -> list[dict]:
@@ -103,7 +114,7 @@ def clientes_inadimplencia(
     centro_custo: Annotated[int | None, Query(gt=0)] = None,
 ):
     response.headers["Cache-Control"] = "no-store"
-    return listar_clientes_inadimplencia(empresa, centro_custo)
+    return marcar_bloqueios(listar_clientes_inadimplencia(empresa, centro_custo))
 
 
 def listar_clientes_inadimplencia(empresa: int | None = None, centro_custo: int | None = None) -> list[dict]:
