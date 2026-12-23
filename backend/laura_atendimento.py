@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, Request
 from pydantic import BaseModel, Field
 import requests
 
+import bloqueios
 from laura_piloto import classificar, conversar
 import laura_negociacao
 from laura_canais import ASSISTENTES, VINCULOS_EMPREENDIMENTOS, identidade, personalizar
@@ -93,6 +94,8 @@ def _segunda_via(estado, entrada, canal, atendimento, agora):
     if (not telefone_cadastrado(telefone, dados) or len(cpf) != 11
             or digest(chave, cliente, cpf) != fluxo["contato"]):
         raise ValueError("Cadastro alterado")
+    if bloqueios.restrito(cliente, telefone, cpf):
+        raise ValueError("Requer atendimento")
     if selecionada not in listar_opcoes(cliente, canal, "1"):
         raise ValueError("Parcela alterada")
     titulo, parcela = selecionada["titulo"], selecionada["parcela"]
@@ -200,6 +203,13 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
               entrada or "[Mensagem sem texto]", agora)
     if atendimento["status"] in HUMANOS:
         return {**estado, "atendimento": atendimento}
+
+    doc = bloqueios.digitos(entrada)
+    if bloqueios.restrito((fluxo or estado.get("segunda_via") or {}).get("cliente"), telefone,
+                           doc if len(doc) in (11, 14) else None):
+        atendimento.update(status="aguardando", motivo="Conferência pelo Financeiro",
+                           chamado_id=str(uuid4()), transferido_em=agora.isoformat(), responsavel=None)
+        return {"atendimento": atendimento, "assunto": "inicio"}
 
     anterior = estado.get("assunto", "inicio")
     if anterior == "pausa":

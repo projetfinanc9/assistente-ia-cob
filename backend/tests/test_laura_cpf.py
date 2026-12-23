@@ -14,6 +14,7 @@ ESCOPO = {"customerId": 42, "companyId": 7, "jointVentureId": 53}
 
 class SegundaViaLaura(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("bloqueios.ativos", return_value=[]))
         import laura_atendimento as laura
         self.canal = dict(empresa=7, empreendimento=1, centro=53)
         self.cadastro = dict(cpf=CPF, phones=[dict(number=CLIENTE)])

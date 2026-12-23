@@ -10,6 +10,7 @@ import zenvia_envios as envios
 
 class MultiplosBoletosTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("bloqueios.ativos", return_value=[]))
         self.parcelas = [
             {"titulo": "465", "parcela": "2", "vencimento": "2026-12-05", "saldo": "100.00"},
             {"titulo": "812", "parcela": "4", "vencimento": "2026-12-05", "saldo": "150.00"},
@@ -26,6 +27,37 @@ class MultiplosBoletosTest(unittest.TestCase):
         self.catalogo = envios.Catalogo(remetentes=[
             envios.Remetente(id=self.lote.remetente, nome="Teste", modelos=[self.modelo]),
         ])
+
+    def test_bloqueio_geral_antes_de_preparar_ou_enviar(self):
+        db = MagicMock()
+        db.table().select().eq().eq().execute().data = []
+        with patch.object(envios, "consultar_clientes_do_lote", return_value={"481": self.cliente}), \
+             patch.object(envios, "consultar_texto_template", return_value=None), \
+             patch.object(envios, "telefone_sienge", return_value="5591999999999"), \
+             patch.object(envios, "preparar_boleto") as pdf, \
+             patch.object(envios, "enviar_template") as enviar, \
+             patch("bloqueios.restrito", return_value=True):
+            for centro, agendado in [(53, False), (135, True)]:
+                lote = self.lote.model_copy(update={"centro_custo": centro})
+                resultados = envios.enviar_lote(db, lote, self.modelo, "token", "2026-12-02",
+                                                agendado=agendado)["resultados"]
+                self.assertEqual([x["status"] for x in resultados], ["ignorado", "ignorado"])
+            enviar.assert_not_called()
+            pdf.assert_not_called()
+            db.table().insert.assert_not_called()
+
+    def test_bloqueio_inserido_durante_preparacao(self):
+        db = MagicMock()
+        db.table().select().eq().eq().execute().data = []
+        with patch.object(envios, "consultar_clientes_do_lote", return_value={"481": self.cliente}), \
+             patch.object(envios, "consultar_texto_template", return_value=None), \
+             patch.object(envios, "telefone_sienge", return_value="5591999999999"), \
+             patch.object(envios, "preparar_boleto", return_value=(self.parcelas[0],"https://example.test/test.pdf")), \
+             patch.object(envios, "enviar_template") as enviar, \
+             patch("bloqueios.restrito", side_effect=[False,True,True]):
+            resultados = envios.enviar_lote(db, self.lote, self.modelo, "token", "2026-12-02")["resultados"]
+            self.assertEqual([x["status"] for x in resultados], ["recusado","ignorado"])
+            enviar.assert_not_called()
 
     def test_envia_dois_boletos_com_valores_e_reservas_distintas(self):
         db = MagicMock()

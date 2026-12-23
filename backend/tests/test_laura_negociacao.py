@@ -11,6 +11,7 @@ import zenvia_piloto as piloto
 
 class Negociacao(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("bloqueios.ativos", return_value=[]))
         self.canal = dict(modo="laura_multi", empresa=7, empreendimento=5, centro=5)
         self.estado = {}
         self.dados = [{"id": "3", "nome": "Teste", "parcelas": [
@@ -34,6 +35,14 @@ class Negociacao(unittest.TestCase):
     def iniciar(self):
         self.msg("RENEGOCIAÇÃO")
         return self.msg("000.000.000-00")
+
+    def test_bloqueio_transfere_sem_expor_motivo(self):
+        with patch("bloqueios.restrito", return_value=True):
+            a = self.msg("renegociar")
+            self.assertEqual(a["status"], "aguardando")
+            self.assertTrue(a["chamado_id"])
+            self.enviar.assert_not_called()
+            self.titular.assert_not_called()
 
     def test_fluxo(self):
         a = self.iniciar()

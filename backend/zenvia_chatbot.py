@@ -36,6 +36,7 @@ from httpx import HTTPError
 from postgrest.exceptions import APIError
 import requests
 from laura_piloto import conversar
+import bloqueios
 from controle_assistentes import NUMEROS, autorizado, vinculo
 from laura_canais import canal_piloto, carregar_canais, personalizar
 
@@ -159,7 +160,7 @@ def confirmar_titular(documento: str, telefone: str) -> tuple[int, dict] | None:
         return None
     cadastro = obter_sienge(f"customers/{cliente}")
     salvo = re.sub(r"\D", "", str(cadastro.get(campo) or ""))
-    if salvo != documento or not telefone_cadastrado(telefone, cadastro):
+    if salvo != documento or not telefone_cadastrado(telefone, cadastro) or bloqueios.restrito(cliente, telefone, documento):
         return None
     return cliente, cadastro
 
@@ -297,6 +298,8 @@ def responder(remetente: str, telefone: str, evento: str, conteudo: dict):
 
 
 def avancar(chave: str, estado: dict, entrada: str, telefone: str, canal: dict) -> tuple[dict, dict]:
+    if bloqueios.restrito(estado.get("cliente"), telefone):
+        return {"etapa": "encerrado"}, texto("Entre em contato com o Financeiro para continuar.")
     etapa = estado.get("etapa")
     if entrada == "menu" or etapa in (None, "encerrado"):
         menu = MENU

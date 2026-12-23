@@ -45,8 +45,10 @@ from acessos import proteger, router as equipe_router
 from zenvia_piloto import autorizar_previa
 
 app = FastAPI(dependencies=[Depends(proteger)])
+import bloqueios
 from controle_assistentes import router as assistentes_router
 app.include_router(assistentes_router)
+app.include_router(bloqueios.router)
 app.include_router(equipe_router)
 # A sessão validada substitui apenas a chave de leitura. A chave de envio é independente.
 app.dependency_overrides[autorizar_previa] = proteger
@@ -225,6 +227,14 @@ async def mensagem(msg: Message):
     acao = intencao.get("acao")
     parametros = intencao.get("parametros", {}) or {}
 
+    contexto = usuarios_contexto.get(msg.user, {})
+    documento_atual = parametros.get("cpf") or contexto.get("documento")
+    if bloqueios.restrito(numero=msg.user, doc=documento_atual) or (
+            acao == "link_boleto" and not any(
+                str(b["titulo_id"]) == str(parametros["titulo_id"]) and
+                str(b["parcela_id"]) == str(parametros["parcela_id"])
+                for b in contexto.get("boletos_disponiveis", []))):
+        return {"text": "Entre em contato com o Financeiro para continuar.", "buttons": []}
     menu_inicial = [
         {"label": "2ª Via de Boletos", "action": "buscar_boletos_cpf"},
         {"label": " Relatório de Cobranças", "action": "relatorio_cobrancas"},
@@ -342,7 +352,7 @@ async def mensagem(msg: Message):
             # Manter documento e nome no contexto para uso posterior
             usuarios_contexto[msg.user] = {
                 "documento": documento,
-                "nome": nome
+                "nome": nome, "boletos_disponiveis": boletos
             }
             return {
                 "text": f"✅ *Boletos disponíveis para {nome}:*\n\n" + "\n\n".join(linhas[:15]),
@@ -1010,7 +1020,8 @@ async def reenviar_cobranca(historico_id: str):
         
         logging.warning(f"📋 Dados do histórico antes do envio: telefone={historico.get('cliente_telefone')}, status={historico.get('status')}")
         
-        # Preparar dados do boleto
+        if bloqueios.restrito(historico.get("cliente_id"), historico.get("cliente_telefone")):
+            return {"status":"error", "message":"Cobrança não autorizada."}
         boleto = {
             "cliente_id": historico.get("cliente_id"),
             "cliente_nome": historico.get("cliente_nome"),
@@ -1993,6 +2004,8 @@ async def testar_mensagem_direta(request: Request):
         data = await request.json()
         numero = data.get("numero")
         mensagem = data.get("mensagem", "Teste de mensagem")
+        if bloqueios.restrito(numero=numero):
+            return {"success": False, "error": "Envio não autorizado."}
 
         if not numero:
             return {"success": False, "error": "numero é obrigatório"}
@@ -2071,7 +2084,9 @@ async def testar_cobranca_cliente(request: Request):
         parcela_id = data.get("parcela_id")
         envio_pdf = data.get("envio_pdf", True)
         telefone_manual = data.get("telefone_manual")
-        cliente_id = data.get("cliente_id", 999)
+        cliente_id = data.get("cliente_id")
+        if not cliente_id or not telefone_manual or bloqueios.restrito(cliente_id, telefone_manual):
+            return {"success": False, "error": "Cobrança não autorizada."}
 
         if not titulo_id or not parcela_id:
             return {"success": False, "error": "titulo_id e parcela_id são obrigatórios"}
@@ -2094,7 +2109,7 @@ async def testar_cobranca_cliente(request: Request):
 
         # Dados do boleto (simplificado - usando título e parcela)
         cliente_nome = "Cliente Teste"
-        cliente_telefone = telefone_manual if telefone_manual else "5591999999999"
+        cliente_telefone = telefone_manual
         vencimento = "2026-08-11"
         valor = 10.0
 

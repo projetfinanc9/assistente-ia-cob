@@ -73,7 +73,7 @@ def avancar(fluxo, entrada, canal, atendimento, agora, validar, humano, assunto)
         parcelas = dados["parcelas"]
         linhas = "\n".join(parcelas[:20])
         extra = f"\nMais {len(parcelas)-20} parcela(s) incluída(s) no total." if len(parcelas)>20 else ""
-        return {**fluxo, "etapa": "proposta"}, (
+        return {**fluxo, "etapa": "proposta", "cliente": titular[0]}, (
             f"Parcelas em atraso em {dados['consulta']}:\n{linhas}{extra}\n"
             f"Total consultado: {dados['total']}.\n\nComo gostaria de pagar? Pode escrever com suas palavras, "
             "por exemplo, à vista ou com entrada e o restante parcelado. O Financeiro vai avaliar sua proposta.")

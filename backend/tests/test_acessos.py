@@ -52,6 +52,7 @@ class TestAcesso(TestCase):
                 self.assertEqual(res.status_code,status)
 
     def test_encaminhamento(self):
+        self.enterContext(patch("bloqueios.ativos", return_value=[]))
         canal = {"empresa":58,"ia":False}
         def tratar(estado, pergunta):
             return tratar_conversa(estado,"1","2","3",pergunta,canal)

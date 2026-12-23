@@ -96,6 +96,7 @@ class Consulta:
 
 class ChatbotTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("bloqueios.ativos", return_value=[]))
         self.enterContext(patch.dict(os.environ, AMBIENTE, clear=True))
         self.db = BancoFalso()
         app = FastAPI()

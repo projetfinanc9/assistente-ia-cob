@@ -15,6 +15,7 @@ from postgrest.exceptions import APIError
 import requests
 
 from zenvia_piloto import MESSAGES_URL, autorizar_previa
+import bloqueios
 from zenvia_chatbot import encaminhar_chatbot
 
 router = APIRouter()
@@ -163,7 +164,7 @@ def historico_respostas(lote_id: UUID, cliente_id: str, response: Response):
 
 def enviar_aviso(db, vinculo: dict, mensagem_id: str, remetente: str, destinatario: str, texto: str):
     token = os.getenv("ZENVIA_API_TOKEN")
-    if not token:
+    if not token or bloqueios.restrito(vinculo.get("cliente_id"), destinatario):
         return
     try:
         resposta = requests.post(

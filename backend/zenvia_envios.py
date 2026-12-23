@@ -359,6 +359,7 @@ def listar_historico(response: Response, pagina: int, busca: str, remetente_id: 
     }
 
 
+import bloqueios
 def telefone_sienge(cliente_id: str) -> str | None:
     from sienge.sienge_config import BASE_URL, json_headers
 
@@ -560,6 +561,8 @@ def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, 
     if not telefone:
         return resposta_cliente(id_cliente, "ignorado", "O cliente não possui telefone brasileiro válido.")
 
+    if bloqueios.restrito(id_cliente, telefone):
+        return resposta_cliente(id_cliente, "ignorado", "Cobrança não autorizada. Consulte o administrador.")
     link = None
     if modelo.boleto_dias is not None:
         try:
@@ -595,6 +598,8 @@ def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, 
         return resposta_cliente(id_cliente, "ignorado", detalhe)
 
     try:
+        if bloqueios.restrito(id_cliente, telefone):
+            raise RespostaZenvia("Cobrança não autorizada após a reserva.", "recusado")
         mensagem_id = enviar_template(token, lote.remetente, modelo.id, telefone, campos)
         status, detalhe = "aceito", None
     except RespostaZenvia as erro:

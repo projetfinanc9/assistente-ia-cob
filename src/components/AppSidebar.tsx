@@ -39,7 +39,7 @@ export function AppSidebar(){
       {pode("historico")&&item("/history","Histórico de envios",History)}
     </SidebarContent>
     <SidebarFooter className="border-t">
-      {pode("admin")&&item("/settings","Configurações",Settings,["/settings","/assistentes","/usuarios","/enterprises","/whatsapp-configs","/laura"].includes(pathname))}
+      {pode("admin")&&item("/settings","Configurações",Settings,["/settings","/bloqueios","/assistentes","/usuarios","/enterprises","/whatsapp-configs","/laura"].includes(pathname))}
       <InstalarApp />
     </SidebarFooter>
   </Sidebar>

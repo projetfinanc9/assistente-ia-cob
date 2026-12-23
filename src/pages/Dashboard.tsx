@@ -139,6 +139,13 @@ function LinhaAtividade({ evento, hoje }: { evento: Evento; hoje: string }) {
 
 const Dashboard = () => {
   const {email,pode}=usePerfil();
+  const [bloqueios,setBloqueios]=useState<number|null>(null);
+  const admin=pode("admin");
+  useEffect(()=>{
+    if(admin) apiFetch(API_URL+"/bloqueios/total").then(async r=>{
+      if(r.ok) setBloqueios((await r.json()).total);
+    }).catch(()=>setBloqueios(null));
+  },[admin]);
   const {refetch}=useIndicadores();
   const nome=email.split(/[.@_-]/)[0] || "equipe";
   useEffect(()=>{void consultar("atividade")},[]);
@@ -224,6 +231,9 @@ const Dashboard = () => {
           <div>
             <h1 className="text-3xl font-bold tracking-tight lg:text-4xl">Olá, {nome[0]?.toUpperCase()+nome.slice(1)}!</h1>
             <p className="mt-1 text-muted-foreground">Acompanhe envios, agendamentos e respostas pelo WhatsApp.</p>
+            {admin && <Link className="mt-2 inline-block text-sm font-medium underline" to="/bloqueios">
+              Bloqueios de cobrança ativos · {bloqueios ?? "Consultar"}
+            </Link>}
           </div>
           <div className="flex flex-wrap gap-2">
             {pode("atendimento") && <Button asChild variant="outline"><Link to="/atendimento"><MessageCircle className="mr-2 size-4"/>Atendimentos</Link></Button>}
