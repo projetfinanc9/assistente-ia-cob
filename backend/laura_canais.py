@@ -45,7 +45,7 @@ VINCULOS_EMPREENDIMENTOS = {
 }
 
 
-ASSISTENTES = {53: "Rosa", 86: "Maia", 135: "Flora", CENTRO_QUINTA_DA_LIBERDADE: "Aurora"}
+ASSISTENTES = {53: "Flor", 86: "Rosa", 135: "Flora", CENTRO_QUINTA_DA_LIBERDADE: "Aurora"}
 
 
 def identidade(canal, remetente):

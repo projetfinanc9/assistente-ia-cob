@@ -9,7 +9,7 @@ import zenvia_chatbot as bot
 
 class Assistentes(unittest.TestCase):
     def test_canais(self):
-        for codigo, nome in [(53, "Rosa"), (86, "Maia"), (135, "Flora")]:
+        for codigo, nome in [(53, "Flor"), (86, "Rosa"), (135, "Flora")]:
             empreendimento, numero = canais.VINCULOS_EMPREENDIMENTOS[codigo]
             canal = dict(modo="laura_multi", empresa=1, centro=codigo, empreendimento=codigo)
             with patch.dict(os.environ, {"LACA_LAURA_SEGUNDA_VIA": "1", "LACA_CHATBOT_SEGREDO": "teste"}), \
