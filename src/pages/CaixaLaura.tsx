@@ -12,12 +12,14 @@ const endpoint = `${apiFinanceiro}/zenvia/cobranca-manual/laura/atendimentos`;
 const estados = {
   aguardando: "Aguardando atendente",
   em_atendimento: "Em atendimento",
-  resolvida: "Resolvidas pela Laura",
-  laura: "Com a Laura",
+  resolvida: "Resolvidas pelas assistentes",
+  laura: "Com a assistente",
   encerrada: "Encerradas pela equipe",
 } as const;
 type Status = keyof typeof estados;
 type Conversa = {
+  assistente?: string;
+  empreendimento_nome?: string;
   id: string;
   chamado_id?: string;
   revisao?: number;
@@ -89,6 +91,7 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
   const [consultado, setConsultado] = useState(false);
   const [configuracao, setConfiguracao] = useState<"desconhecida" | "desativada" | "ativa">("desconhecida");
   const [erro, setErro] = useState("");
+  const [assistentes, setAssistentes] = useState<{nome:string; empreendimento:string; com_numero:boolean}[]>([]);
   const [previa, setPrevia] = useState(modo==="piloto");
   const [ficticias, setFicticias] = useState(exemplos);
   const lista = previa ? ficticias.filter(item => item.status === filtro) : conversas;
@@ -110,6 +113,7 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
     setErro("");
     try {
       const config = await requisitar("/configuracao");
+      setAssistentes(config.assistentes ?? []);
       setConfiguracao(config.ativa ? "ativa" : "desativada");
       if (!config.ativa) {setConsultado(false);setAtual(null);return;}
       const dados = await requisitar(`?status=${status}&pagina=${numero}`);
@@ -213,9 +217,17 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
   return <section className={modo==="piloto"?"space-y-4":"mx-auto max-w-7xl space-y-5 p-5 md:p-9"} aria-busy={ocupado}>
     {modo!=="piloto" && <header className="flex flex-wrap items-center justify-between gap-4">
       <div><h1 className="text-3xl font-bold tracking-tight">{titulo}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{modo==="bot"?"Conversas finalizadas pela Laura sem intervenção da equipe.":"Chamados transferidos pela Laura para a equipe comercial."}</p></div>
+        <p className="mt-2 text-sm text-muted-foreground">{modo==="bot"?"Conversas finalizadas pelas assistentes sem intervenção da equipe.":"Chamados transferidos pelas assistentes para a equipe comercial."}</p></div>
       <Button variant="outline" disabled={ocupado} onClick={()=>carregar(filtro,pagina)}>{ocupado?"Consultando…":"Atualizar"}</Button>
     </header>}
+    {modo==="bot" && assistentes.length > 0 && <section aria-label="Assistentes por empreendimento" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {assistentes.map(a=><div key={a.empreendimento} className="flex items-center gap-3 rounded-xl border bg-card p-4">
+        <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-accent font-semibold text-accent-foreground">{a.nome[0]}</span>
+        <div><h2 className="font-semibold">{a.nome}</h2><p className="text-sm text-muted-foreground">{a.empreendimento}</p>
+          {!a.com_numero && <p className="mt-1 text-xs font-medium">WhatsApp sem vínculo</p>}
+        </div>
+      </div>)}
+    </section>}
     {modo==="piloto" && <Button variant="outline" onClick={()=>{setAtual(null);setPrevia(!previa)}}>{previa?"Prévia fictícia · abrir piloto":"Voltar à prévia"}</Button>}
     {configuracao === "desativada" && <p role="status" className="rounded-md border p-3 text-sm">
       Caixa de atendimento desativada. A configuração está pronta para o piloto.
@@ -242,6 +254,7 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
             className="h-auto w-full flex-col items-start whitespace-normal px-2 py-2 text-left" disabled={ocupado}
             onClick={() => selecionar(conversa)}>
             <span>{conversa.telefone} · Empresa {conversa.empresa}</span>
+            {conversa.assistente && <span className="text-xs font-medium">{conversa.assistente} · {conversa.empreendimento_nome}</span>}
             <span className="text-xs text-muted-foreground">{conversa.responsavel || conversa.motivo || horario.format(new Date(conversa.atualizado_em))}</span>
           </Button>
         </li>)}</ul> : <p className="text-sm text-muted-foreground">Nenhuma conversa nesta situação.</p>}
@@ -255,6 +268,7 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
       {atual && <article className="min-w-0 space-y-4 rounded-xl border bg-card p-5">
         <header>
           <h2 className="font-semibold">{atual.telefone} · Empresa {atual.empresa}</h2>
+          {atual.assistente && <p className="text-sm">{atual.assistente} · {atual.empreendimento_nome}</p>}
           <p className="text-sm text-muted-foreground">{estados[atual.status]}{atual.responsavel && ` · ${atual.responsavel}`}</p>
           {atual.motivo && <p className="text-sm">{atual.motivo}</p>}
         </header>
@@ -280,7 +294,7 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
                 <dd className="whitespace-pre-wrap break-words">{atual.negociacao.data || "A definir"}</dd></div>
             </dl>
             <p className="text-xs">{atual.negociacao.confirmada
-              ? "O cliente confirmou o envio para análise. A Laura não aprovou condições."
+              ? "O cliente confirmou o envio para análise. As condições dependem do Financeiro."
               : "O cliente não confirmou a proposta. Confira a conversa antes de prosseguir."}</p>
           </section>
         )}

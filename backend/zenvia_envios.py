@@ -19,6 +19,7 @@ from postgrest.exceptions import APIError
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, ValidationError
 import requests
 
+from laura_canais import CENTRO_QUINTA_DA_LIBERDADE, VINCULOS_EMPREENDIMENTOS
 from zenvia_boleto_pdf import link_com_nome, router as pdf_router
 from zenvia_piloto import RespostaZenvia, autorizar_previa, enviar_template, listar_clientes_cobranca, listar_clientes_inadimplencia
 from zenvia_respostas import router as respostas_router, webhook_configurado
@@ -34,13 +35,6 @@ log = logging.getLogger(__name__)
 SegredoEnvio = Annotated[str | None, Header(alias="X-Zenvia-Send-Key")]
 IdSienge = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,19}$")]
 FUSO_COBRANCA = ZoneInfo("America/Sao_Paulo")
-CENTRO_QUINTA_DA_LIBERDADE = 87
-VINCULOS_EMPREENDIMENTOS = {
-    53: ("Quinta das Flores", "559184095229"),
-    86: ("Quinta das Mangueiras", "559184165990"),
-    CENTRO_QUINTA_DA_LIBERDADE: ("Quinta da Liberdade", ""),
-    135: ("Quinta das Orquídeas", "559184295040"),
-}
 
 
 class Modelo(BaseModel):

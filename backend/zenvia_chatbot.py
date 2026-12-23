@@ -36,7 +36,7 @@ from httpx import HTTPError
 from postgrest.exceptions import APIError
 import requests
 from laura_piloto import conversar
-from laura_canais import canal_piloto, carregar_canais
+from laura_canais import canal_piloto, carregar_canais, personalizar
 
 from zenvia_piloto import MESSAGES_URL, saldo_aberto
 
@@ -401,7 +401,7 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
             conteudo = None
         elif canal["modo"] in ("laura58", "laura_multi"):
             novo, fala = conversar(estado, entrada, canal["ia"])
-            conteudo = texto(fala) if fala else None
+            conteudo = texto(personalizar(fala, canal, remetente)) if fala else None
         elif estado.get("etapa") == "bloqueado":
             novo, conteudo = estado, texto("A validação está bloqueada temporariamente. Procure o Financeiro.")
         else:

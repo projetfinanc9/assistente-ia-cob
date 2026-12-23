@@ -14,6 +14,7 @@ import requests
 
 from laura_piloto import classificar, conversar
 import laura_negociacao
+from laura_canais import ASSISTENTES, VINCULOS_EMPREENDIMENTOS, identidade, personalizar
 from zenvia_piloto import autorizar_previa
 
 router = APIRouter(prefix="/laura/atendimentos", dependencies=[Depends(autorizar_previa)])
@@ -127,6 +128,13 @@ def _motivo_boleto(erro):
     return "Falha técnica na consulta"
 
 
+def _apresentar(atendimento, fala):
+    nome = atendimento.get("assistente")
+    if nome and len(atendimento["mensagens"]) == 1 and not fala.startswith("Olá! Sou a "):
+        return f"Olá! Sou a {nome}, assistente virtual da {atendimento['empreendimento_nome']}.\n\n{fala}"
+    return fala
+
+
 def _atender_boleto(estado, atendimento, canal, entrada, evento, agora, humano, assunto):
     from zenvia_chatbot import configuracao, responder, texto
     from httpx import HTTPError
@@ -156,12 +164,14 @@ def _atender_boleto(estado, atendimento, canal, entrada, evento, agora, humano, 
         logging.getLogger(__name__).warning("Segunda via | %s | %s", etapa, motivo)
         atendimento.update(status="aguardando", motivo=f"Segunda via · {motivo}")
         conteudo = texto("Vou encaminhar seu pedido de boleto ao Financeiro para continuar o atendimento.")
+    if conteudo["type"] == "text":
+        conteudo = texto(_apresentar(atendimento, conteudo["text"]))
     try:
         aceita = configuracao(remetente, telefone) == canal and responder(remetente, telefone, evento, conteudo)
     except requests.RequestException:
         aceita = False
     resumo = "📎 Segunda via de boleto" if conteudo["type"] == "file" else conteudo["text"]
-    registrar(atendimento, "Laura", resumo, agora, "aceita" if aceita else "sem confirmação")
+    registrar(atendimento, atendimento.get("assistente", "Laura"), resumo, agora, "aceita" if aceita else "sem confirmação")
     if not aceita:
         novo.pop("segunda_via", None)
         atendimento.update(status="aguardando", motivo="Segunda via sem confirmação da Zenvia")
@@ -179,6 +189,7 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
         estado = {"assunto": estado.get("assunto") if atendimento and atendimento["status"]=="resolvida" else "inicio"}
         atendimento = {"status": "laura", "responsavel": None, "motivo": None, "mensagens": [],
                        "remetente": remetente, "telefone": telefone, "empresa": canal["empresa"]}
+    atendimento.update(identidade(canal, remetente))
     atendimento["ultima_entrada"] = agora.isoformat()
     piloto_pdf = canal.get("modo") == "laura_multi" and os.getenv("LACA_LAURA_SEGUNDA_VIA") == "1"
     privada = bool(estado.get("segunda_via")) or (piloto_pdf and len(re.sub(r"\D", "", entrada)) >= 6) or len(entrada) > 500 or re.search(r"@|sk-|(?:\d[ .()/-]*){6}|https?://", entrada, re.I)
@@ -232,14 +243,17 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
             atendimento.update(status="aguardando", motivo=motivos.get(assunto, "Consulta indisponível"))
             fala = "Vou encaminhar sua conversa para a equipe do Financeiro continuar o atendimento."
     if fala:
+        if not negociar:
+            fala = personalizar(fala, canal, remetente)
+        fala = _apresentar(atendimento, fala)
         aceita = False
         try:
             aceita = configuracao(remetente, telefone) == canal and responder(remetente, telefone, evento, texto(fala))
         except requests.RequestException:
             pass
-        registrar(atendimento, "Laura", fala, agora, "aceita" if aceita else "sem confirmação")
+        registrar(atendimento, atendimento.get("assistente", "Laura"), fala, agora, "aceita" if aceita else "sem confirmação")
         if not aceita:
-            atendimento.update(status="aguardando", motivo="Resposta da Laura sem confirmação")
+            atendimento.update(status="aguardando", motivo="Resposta da assistente sem confirmação")
         elif assunto in {"vencidas", "a_vencer", "todas", "pausa"} and atendimento["status"] == "laura":
             atendimento["status"] = "resolvida"
     if atendimento["status"] == "aguardando":
@@ -262,7 +276,11 @@ def banco():
 @router.get("/configuracao")
 def configuracao_caixa(response: Response):
     response.headers["Cache-Control"] = "no-store"
-    return {"ativa": os.getenv("LACA_LAURA_CAIXA_ATIVA") == "1"}
+    return {"ativa": os.getenv("LACA_LAURA_CAIXA_ATIVA") == "1", "assistentes": [
+        {"nome": nome, "empreendimento": VINCULOS_EMPREENDIMENTOS[codigo][0],
+         "com_numero": bool(VINCULOS_EMPREENDIMENTOS[codigo][1])}
+        for codigo, nome in ASSISTENTES.items()
+    ]}
 
 
 def apresentar(linha):

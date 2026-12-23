@@ -34,3 +34,31 @@ def canal_piloto(canais, remetente, telefone):
     if canal.get("ativo") is not True or canal.get("piloto") != telefone:
         return None
     return {k: canal[k] for k in ("empresa", "empreendimento", "centro")}
+
+
+CENTRO_QUINTA_DA_LIBERDADE = 87
+VINCULOS_EMPREENDIMENTOS = {
+    53: ("Quinta das Flores", "559184095229"),
+    86: ("Quinta das Mangueiras", "559184165990"),
+    CENTRO_QUINTA_DA_LIBERDADE: ("Quinta da Liberdade", ""),
+    135: ("Quinta das Orquídeas", "559184295040"),
+}
+
+
+ASSISTENTES = {53: "Rosa", 86: "Maia", 135: "Flora", CENTRO_QUINTA_DA_LIBERDADE: "Aurora"}
+
+
+def identidade(canal, remetente):
+    codigo = canal.get("empreendimento")
+    nome, numero = VINCULOS_EMPREENDIMENTOS.get(codigo, ("", ""))
+    if (canal.get("modo") == "laura_multi" and numero and numero == remetente
+            and canal.get("centro") == codigo and codigo in ASSISTENTES):
+        return {"assistente": ASSISTENTES[codigo], "empreendimento_nome": nome}
+    return {}
+
+
+def personalizar(fala, canal, remetente):
+    perfil = identidade(canal, remetente)
+    if not perfil or not fala:
+        return fala
+    return fala.replace("assistente virtual da LACA", "assistente virtual da " + perfil["empreendimento_nome"]).replace("Laura", perfil["assistente"])
